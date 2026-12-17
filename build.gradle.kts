@@ -4,7 +4,6 @@ import dev.kikugie.loomx.LoomCompatDependencyExtension
 import dev.kikugie.loomx.LoomCompatProjectExtension
 import dev.kikugie.stonecutter.build.StonecutterBuildExtension
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
-import net.ornithemc.ploceus.api.PloceusGradleExtensionApi
 import org.gradle.kotlin.dsl.getByName
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmExtension
 
@@ -14,29 +13,13 @@ plugins {
     kotlin("plugin.compose")
     id("dev.kikugie.loom-back-compat")
     id("net.fabricmc.fabric-loom-remap") version "1.19-SNAPSHOT" apply false
-    id("ploceus") version "1.17.4" apply false
     id("me.modmuss50.mod-publish-plugin")
 }
 
 val stonecutter = extensions.getByName("stonecutter") as StonecutterBuildExtension
 val loomx = extensions.getByType<LoomCompatProjectExtension>()
 val mcVersion = stonecutter.current.version
-val isOrnithe = mcVersion == "1.8.9"
-val loader = if (isOrnithe) "ornithe" else "fabric"
-val ploceus = if (isOrnithe) {
-    pluginManager.apply("net.fabricmc.fabric-loom-remap")
-    pluginManager.apply("ploceus")
-
-    configurations.configureEach {
-        exclude(group = "org.lwjgl.lwjgl")
-    }
-
-    extensions.getByType<PloceusGradleExtensionApi>().apply {
-        setIntermediaryGeneration(2)
-    }
-} else {
-    null
-}
+val loader = "fabric"
 
 run {
     val (version, loader) = stonecutter.current.project.split("-", limit = 2)
@@ -51,7 +34,7 @@ val minecraftPredicate = property("mod.mc_compat") as String
 val fabricLoaderVersion = property("deps.fabric_loader") as String
 val fabricLanguageKotlinVersion = property("deps.fabric_language_kotlin") as String
 val kotlinVersion = property("deps.kotlin") as String
-val mixinExtrasVersion = property("deps.mixin_extras") as String
+val junitVersion = property("deps.junit") as String
 val devauthVersion = property("deps.devauth") as String
 
 val flkProvidedModules = setOf(
@@ -66,6 +49,7 @@ group = property("mod.group") as String
 version = "${property("mod.version")}+${stonecutter.current.version}"
 base.archivesName = property("mod.id") as String
 val oneconfigVersion = property("deps.oneconfig") as String
+val polycomposeVersion = property("deps.polycompose") as String
 
 repositories {
     fun strictMaven(url: String, alias: String, vararg groups: String) = exclusiveContent {
@@ -73,12 +57,6 @@ repositories {
         filter { groups.forEach(::includeGroup) }
     }
 
-    if (isOrnithe) {
-        exclusiveContent {
-            forRepository { mavenCentral() }
-            filter { includeGroup("org.lwjgl") }
-        }
-    }
     mavenLocal()
     mavenCentral()
     google()
@@ -127,7 +105,7 @@ configurations.all {
 }
 
 val javaVersion = when {
-    isOrnithe || stonecutter.current.parsed >= "26.1" -> 25
+    stonecutter.current.parsed >= "26.1" -> 25
     else -> 21
 }
 
@@ -151,30 +129,19 @@ val loomExt = extensions.getByName<LoomGradleExtensionAPI>("loom")
 dependencies {
     minecraft("com.mojang:minecraft:$mcVersion")
 
-    if (isOrnithe) {
-        mappings(ploceus!!.layeredMappings {
-            mappings("net.ornithemc:feather-gen2:$mcVersion+build.${property("feather_build")}:v2") {
-                containsUnpick()
-            }
-            mappings(rootProject.file("mappings/feather-overrides.tiny"))
-        })
-        modImplementation("net.ornithemc.osl-gen2:core:${property("deps.osl_core")}")
-        modImplementation("net.ornithemc.osl-gen2:keybinds:${property("deps.osl_keybinds")}")
-    } else {
-        dependencies.extensions.getByType<LoomCompatDependencyExtension>().applyMojangMappings()
-    }
+    dependencies.extensions.getByType<LoomCompatDependencyExtension>().applyMojangMappings()
 
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
-    annotationProcessor("io.github.llamalad7:mixinextras-common:$mixinExtrasVersion")
 
-    if (!isOrnithe) {
-        modLocalRuntime("me.djtheredstoner:DevAuth-fabric:$devauthVersion")
-        modImplementation("net.fabricmc.fabric-api:fabric-api:${property("deps.fabric_api")}")
-    }
+    modLocalRuntime("me.djtheredstoner:DevAuth-fabric:$devauthVersion")
+    modImplementation("net.fabricmc.fabric-api:fabric-api:${property("deps.fabric_api")}")
     modImplementation("net.fabricmc:fabric-loader:$fabricLoaderVersion")
     runtimeOnly("net.fabricmc:fabric-language-kotlin:$fabricLanguageKotlinVersion")
 
     modImplementation("org.polyfrost.oneconfig:$mcVersion-$loader:$oneconfigVersion") {
+        exclude(group = "net.fabricmc", module = "fabric-language-kotlin")
+    }
+    modImplementation("org.polyfrost:polycompose-$mcVersion-$loader:$polycomposeVersion") {
         exclude(group = "net.fabricmc", module = "fabric-language-kotlin")
     }
     for (module in listOf(
@@ -193,7 +160,15 @@ dependencies {
     compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:$flkCoroutinesVersion")
     for ((module, version) in flkProvidedVersions) {
         compileOnly("$module:$version")
+        testCompileOnly("$module:$version")
     }
+
+    testImplementation("org.junit.jupiter:junit-jupiter:$junitVersion")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 val modId = property("mod.id") as String
@@ -207,12 +182,11 @@ val modOutputGroup = sourceSets.main.get().output
 
 loomExt.runs.configureEach {
     ideConfigGenerated(true)
-    runDir(if (isOrnithe) "../../run/ornithe" else "../../run")
+    runDir("../../run")
     vmArg("-Dfabric.classPathGroups=$modOutputGroup")
 }
 loomExt.runs.named("client") {
     client()
-    if (isOrnithe && System.getProperty("os.name").startsWith("Mac")) vmArg("-XstartOnFirstThread")
 }
 
 tasks.withType<ProcessResources>().configureEach {
@@ -223,18 +197,17 @@ tasks.withType<ProcessResources>().configureEach {
     inputs.property("modVersion", modVersion)
     inputs.property("minorMcVersion", minecraftPredicate)
     inputs.property("oneconfigVersion", oneconfigVersion)
+    inputs.property("polycomposeVersion", polycomposeVersion)
     filesMatching("fabric.mod.json") {
-        if (isOrnithe) filter { line ->
-            line.replace("\"java\": \">=21\"", "\"java\": \">=25\"")
-        }
         expand(
             mapOf(
                 "mod_id" to modId,
                 "mod_name" to modName,
                 "mod_version" to modVersion,
-                "mod_description" to "The OneClient main menu, without the rest of PolyPlus",
+                "mod_description" to "Keeps OneClient bundles installed and up to date. Changes apply on the next launch.",
                 "minor_mc_version" to minecraftPredicate,
                 "oneconfig_version" to oneconfigVersion,
+                "polycompose_version" to polycomposeVersion,
             ),
         )
     }
