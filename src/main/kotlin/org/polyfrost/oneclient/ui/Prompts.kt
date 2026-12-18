@@ -61,7 +61,7 @@ internal class BundleOfferScreen(parent: Screen?) : OneConfigComposeScreen(previ
     override fun Content() {
         val snapshot = BundleState.snapshot.value ?: return CloseNow()
         val offered = remember { snapshot.bundles().filter { it.name() in snapshot.bundleOffers() } }
-        val take = remember { mutableStateMapOf<String, Boolean>() }
+        val take = remember { mutableStateMapOf<String, Boolean>().apply { offered.forEach { put(it.name(), it.enabled()) } } }
         Dialog(onDismiss = ::dismiss) {
             DialogTitle(tr("oneclient.ui.bundle_offer.title"))
             Secondary(tr("oneclient.ui.bundle_offer.description"))
@@ -170,7 +170,7 @@ internal class OnboardingScreen(parent: Screen?) : OneConfigComposeScreen(previo
     override fun Content() {
         val snapshot = BundleState.snapshot.value ?: return CloseNow()
         val bundles = remember { visibleBundles(snapshot).sortedWith(compareBy({ it.category().orEmpty() }, { it.name() })) }
-        val picked = remember { mutableStateMapOf<String, Boolean>().apply { bundles.forEach { put(it.name(), it.enabled() && it.name() !in snapshot.bundleOffers()) } } }
+        val picked = remember { mutableStateMapOf<String, Boolean>().apply { bundles.forEach { put(it.name(), it.enabled()) } } }
         val ticked = remember { mutableStateMapOf<FileRef, Boolean>() }
         var step by remember { mutableStateOf(0) }
         val offerRefs = remember { snapshot.optionalOffers().map { it.ref() }.toSet() }
@@ -210,10 +210,8 @@ internal class OnboardingScreen(parent: Screen?) : OneConfigComposeScreen(previo
         val service = BundleState.service() ?: return
         for (bundle in bundles) {
             val take = picked[bundle.name()] == true
-            when {
-                bundle.name() in snapshot.bundleOffers() -> service.answerBundleOffer(bundle.name(), take)
-                bundle.enabled() != take -> service.setBundleEnabled(bundle.name(), take)
-            }
+            if (bundle.name() in snapshot.bundleOffers()) service.answerBundleOffer(bundle.name(), take)
+            if (bundle.enabled() != take) service.setBundleEnabled(bundle.name(), take)
         }
         if (extras.isNotEmpty()) service.answerOptionalOffers(extras.map { it.ref() }, extras.map { it.ref() }.filter { ticked[it] == true })
         BundleState.markOnboarded()

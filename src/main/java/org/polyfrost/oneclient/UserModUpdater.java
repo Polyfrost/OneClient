@@ -24,6 +24,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -40,6 +41,9 @@ public final class UserModUpdater {
     private static final String USER_AGENT = "Polyfrost/oneclient";
     private static final String LOADER = "fabric";
     private static final String DISABLED = ".disabled";
+    private static final Comparator<JsonObject> NEWEST_RELEASE = Comparator
+        .comparing((JsonObject v) -> "release".equals(BundleUpdater.string(v, "version_type")))
+        .thenComparing(v -> Instant.parse(v.get("date_published").getAsString()));
     private static final HttpClient HTTP = HttpClient.newBuilder()
         .followRedirects(HttpClient.Redirect.NORMAL)
         .connectTimeout(Duration.ofSeconds(10))
@@ -105,10 +109,47 @@ public final class UserModUpdater {
     }
 
     public Staged download(UserUpdate update, Path staging) throws IOException, InterruptedException {
-        HttpResponse<String> response = send(HttpRequest.newBuilder(URI.create(api + "/v2/version/" + update.toVersionId()))
-            .timeout(Duration.ofSeconds(30)), HttpResponse.BodyHandlers.ofString());
-        JsonArray files = JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonArray("files");
-        if (files == null || files.isEmpty()) throw new IOException("Version " + update.toVersionId() + " has no files");
+        Staged staged = download(get("/v2/version/" + update.toVersionId()).getAsJsonObject(), staging);
+        if (!update.path().endsWith(DISABLED)) return staged;
+        return new Staged(staged.file(), staged.fileName() + DISABLED, staged.project(), staged.required());
+    }
+
+    Staged download(Dependency dependency, String mcVersion, Path staging) throws IOException, InterruptedException {
+        if (dependency.version() != null) return download(get("/v2/version/" + dependency.version()).getAsJsonObject(), staging);
+        JsonObject newest = null;
+        for (JsonElement e : get("/v2/project/" + dependency.project() + "/version?loaders=" + jsonList(LOADER)
+            + "&game_versions=" + jsonList(mcVersion)).getAsJsonArray()) {
+            JsonObject version = e.getAsJsonObject();
+            if (newest == null || NEWEST_RELEASE.compare(version, newest) > 0) newest = version;
+        }
+        if (newest == null) throw new IOException("No version of " + dependency.project() + " for " + mcVersion);
+        return download(newest, staging);
+    }
+
+    private JsonElement get(String path) throws IOException, InterruptedException {
+        return JsonParser.parseString(send(HttpRequest.newBuilder(URI.create(api + path)).timeout(Duration.ofSeconds(30)),
+            HttpResponse.BodyHandlers.ofString()).body());
+    }
+
+    private static String jsonList(String value) {
+        return URLEncoder.encode("[\"" + value + "\"]", StandardCharsets.UTF_8);
+    }
+
+    static List<Dependency> required(JsonObject version) {
+        if (!(version.get("dependencies") instanceof JsonArray dependencies)) return List.of();
+        List<Dependency> required = new ArrayList<>();
+        for (JsonElement e : dependencies) {
+            JsonObject d = e.getAsJsonObject();
+            if (!"required".equals(BundleUpdater.string(d, "dependency_type"))) continue;
+            Dependency dependency = new Dependency(BundleUpdater.string(d, "project_id"), BundleUpdater.string(d, "version_id"));
+            if (dependency.project() != null || dependency.version() != null) required.add(dependency);
+        }
+        return required;
+    }
+
+    private static Staged download(JsonObject version, Path staging) throws IOException, InterruptedException {
+        JsonArray files = version.getAsJsonArray("files");
+        if (files == null || files.isEmpty()) throw new IOException("Version " + version.get("id") + " has no files");
         JsonObject file = files.get(0).getAsJsonObject();
         for (JsonElement f : files) {
             if (f.getAsJsonObject().has("primary") && f.getAsJsonObject().get("primary").getAsBoolean()) file = f.getAsJsonObject();
@@ -131,7 +172,7 @@ public final class UserModUpdater {
         } finally {
             Files.deleteIfExists(part);
         }
-        return new Staged(dest, update.path().endsWith(DISABLED) ? name + DISABLED : name);
+        return new Staged(dest, name, BundleUpdater.string(version, "project_id"), required(version));
     }
 
     private static boolean newer(JsonObject installed, JsonObject latest) {
@@ -221,7 +262,10 @@ public final class UserModUpdater {
     public record Check(List<UserUpdate> updates, boolean reached) {
     }
 
-    public record Staged(Path file, String fileName) {
+    public record Staged(Path file, String fileName, String project, List<Dependency> required) {
+    }
+
+    public record Dependency(String project, String version) {
     }
 
     private record Offer(Jar jar, JsonObject installed, JsonObject latest) {

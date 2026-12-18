@@ -4,9 +4,11 @@ import org.polyfrost.oneclient.api.BundleService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,8 +52,15 @@ final class BundleServiceImpl implements BundleService {
     }
 
     @Override
-    public void setBundleEnabled(String bundle, boolean enabled) {
+    public void setBundleEnabled(String bundle, boolean enabled, List<String> alsoDisable) {
+        List<String> copy = List.copyOf(alsoDisable);
         change(() -> {
+            updater.disable(copy);
+            if (!enabled && !updater.state.onboarded && !updater.leaving(bundle, null, Choice.DISABLED).dependents().isEmpty()) {
+                updater.state.files.values().removeIf(tracked -> tracked.bundle().equals(bundle)
+                    || Boolean.FALSE.equals(updater.config.bundles.get(tracked.bundle())));
+                updater.save();
+            }
             updater.config.bundles.put(bundle, enabled);
             updater.saveConfig();
         });
@@ -60,7 +69,7 @@ final class BundleServiceImpl implements BundleService {
     @Override
     public void answerBundleOffer(String bundle, boolean take) {
         change(() -> {
-            updater.config.bundles.put(bundle, take);
+            if (take) updater.config.bundles.put(bundle, true);
             updater.state.answeredBundles.add(bundle);
             updater.saveConfig();
             updater.save();
@@ -68,17 +77,32 @@ final class BundleServiceImpl implements BundleService {
     }
 
     @Override
-    public void setFileChoice(String bundle, String key, Choice choice) {
+    public void setFileChoice(String bundle, String key, Choice choice, List<String> alsoDisable) {
+        List<String> copy = List.copyOf(alsoDisable);
         change(() -> {
-            Planner.choose(updater.state.choices, bundle, key, choice);
+            updater.disable(copy);
+            updater.choose(bundle, key, choice);
             updater.save();
         });
     }
 
     @Override
+    public CompletableFuture<Leaving> leaving(String bundle, String key, Choice choice) {
+        return CompletableFuture.supplyAsync(() -> {
+            if (rerunQueued.get()) runNow(false);
+            try {
+                return updater.leaving(bundle, key, choice);
+            } catch (IOException e) {
+                LOG.error("Could not look up what needs {} {}", bundle, key, e);
+                throw new CompletionException(e);
+            }
+        }, executor);
+    }
+
+    @Override
     public void answerOptionalOffers(List<FileRef> offered, List<FileRef> take) {
         change(() -> {
-            for (FileRef ref : take) Planner.choose(updater.state.choices, ref.bundle(), ref.key(), Choice.ENABLED);
+            for (FileRef ref : take) updater.choose(ref.bundle(), ref.key(), Choice.ENABLED);
             for (FileRef ref : offered) updater.state.answeredOptional.add(ref.bundle() + "/" + ref.key());
             updater.save();
         });

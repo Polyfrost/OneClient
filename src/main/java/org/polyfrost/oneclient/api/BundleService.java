@@ -15,11 +15,21 @@ public interface BundleService {
 
     void addListener(Runnable listener);
 
-    void setBundleEnabled(String bundle, boolean enabled);
+    default void setBundleEnabled(String bundle, boolean enabled) {
+        setBundleEnabled(bundle, enabled, List.of());
+    }
+
+    void setBundleEnabled(String bundle, boolean enabled, List<String> alsoDisable);
 
     void answerBundleOffer(String bundle, boolean take);
 
-    void setFileChoice(String bundle, String key, Choice choice);
+    default void setFileChoice(String bundle, String key, Choice choice) {
+        setFileChoice(bundle, key, choice, List.of());
+    }
+
+    void setFileChoice(String bundle, String key, Choice choice, List<String> alsoDisable);
+
+    CompletableFuture<Leaving> leaving(String bundle, String key, Choice choice);
 
     void answerOptionalOffers(List<FileRef> offered, List<FileRef> take);
 
@@ -40,6 +50,12 @@ public interface BundleService {
     enum UpdateMode { PROMPT, AUTOMATIC, SKIP }
 
     record FileRef(String bundle, String key) {
+    }
+
+    record Dependent(String path, String name) {
+    }
+
+    record Leaving(int mods, List<Dependent> dependents) {
     }
 
     record Snapshot(

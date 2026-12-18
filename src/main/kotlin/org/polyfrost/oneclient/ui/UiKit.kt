@@ -46,6 +46,8 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
+internal fun FileView.displayName(): String = name().takeUnless { it.isNullOrBlank() } ?: path().substringAfterLast('/')
+
 internal fun UpdateMode.label(): String = tr("oneclient.ui.update_mode.${name.lowercase()}")
 
 @Composable
@@ -97,7 +99,7 @@ internal fun FileRow(file: FileView, trailing: @Composable RowScope.() -> Unit =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!file.icon().isNullOrBlank()) RemoteIcon(file.icon(), 32.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Heading(file.name().takeUnless { it.isNullOrBlank() } ?: file.path().substringAfterLast('/'))
+            Heading(file.displayName())
             val tags = buildList {
                 if (!file.authors().isNullOrEmpty()) add(tr("oneclient.ui.file.by", file.authors().joinToString(", ")))
                 if (file.optional()) add(tr("oneclient.ui.file.optional"))

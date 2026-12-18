@@ -39,6 +39,7 @@ import org.polyfrost.oneclient.api.BundleService
 import org.polyfrost.oneclient.api.BundleService.BundleView
 import org.polyfrost.oneclient.api.BundleService.Choice
 import org.polyfrost.oneclient.api.BundleService.FileView
+import org.polyfrost.oneclient.api.BundleService.Leaving
 import org.polyfrost.oneclient.api.BundleService.Snapshot
 import org.polyfrost.oneclient.api.BundleService.UpdateMode
 import org.polyfrost.oneconfig.api.ui.v1.ExperimentalOneConfigUiApi
@@ -52,26 +53,65 @@ private enum class ManagerTab { BUNDLES, YOUR_MODS }
 
 private val TIME_FORMAT = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
 
+private class TurnOff(val name: String, val leaving: Leaving, val apply: (List<String>) -> Unit)
+
 internal class BundleManagerScreen(parent: Screen?) : OneConfigComposeScreen(previous = parent, renderMode = RenderMode.Continuous) {
     @Composable
     override fun Content() {
         val service = BundleState.service()
         val snapshot = BundleState.snapshot.value
+        var asking by remember { mutableStateOf<TurnOff?>(null) }
         Dialog(onDismiss = ::dismiss, width = 720.dp) {
             DialogTitle(tr("oneclient.ui.manager.title"))
             if (service == null || snapshot == null) {
                 EmptyState(tr("oneclient.ui.unavailable.title"), text = tr("oneclient.ui.unavailable.text"))
             } else {
-                Manager(service, snapshot)
+                Manager(service, snapshot) { asking = it }
             }
             Buttons { TextButton(tr("oneclient.ui.done"), ::dismiss, style = ControlStyle.Primary) }
         }
+        asking?.let { DependentsDialog(it) { asking = null } }
         ToastHost()
     }
 }
 
 @Composable
-private fun ColumnScope.Manager(service: BundleService, snapshot: Snapshot) {
+private fun DependentsDialog(off: TurnOff, close: () -> Unit) {
+    val dependents = off.leaving.dependents()
+    Dialog(onDismiss = close) {
+        DialogTitle(tr("oneclient.ui.disable.title", off.name))
+        Secondary(tr(if (dependents.size == 1) "oneclient.ui.disable.description.one" else "oneclient.ui.disable.description.other", dependents.size, off.name))
+        ScrollBody {
+            dependents.forEach { Panel { Heading(it.name()) } }
+        }
+        Buttons {
+            TextButton(tr("oneclient.ui.cancel"), close)
+            TextButton(tr("oneclient.ui.disable.anyway"), {
+                off.apply(emptyList())
+                close()
+            })
+            TextButton(tr("oneclient.ui.disable.all", off.leaving.mods() + dependents.size), {
+                off.apply(dependents.map { it.path() })
+                close()
+            }, style = ControlStyle.Primary)
+        }
+    }
+}
+
+private fun turnOff(service: BundleService, bundle: String, key: String?, choice: Choice, name: String, ask: (TurnOff) -> Unit, apply: (List<String>) -> Unit) {
+    service.leaving(bundle, key, choice).whenComplete { leaving, error ->
+        Minecraft.getInstance().execute {
+            when {
+                error != null -> Toasts.show(tr("oneclient.ui.disable.failed", error.cause?.message ?: error.message ?: ""), StatusTone.Danger)
+                leaving.dependents().isEmpty() -> apply(emptyList())
+                else -> ask(TurnOff(name, leaving, apply))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Manager(service: BundleService, snapshot: Snapshot, ask: (TurnOff) -> Unit) {
     var checking by remember { mutableStateOf(false) }
     val busy = snapshot.busy() || checking
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -105,25 +145,25 @@ private fun ColumnScope.Manager(service: BundleService, snapshot: Snapshot) {
         }
     })
     when (tab) {
-        ManagerTab.BUNDLES -> BundlesTab(service, snapshot)
+        ManagerTab.BUNDLES -> BundlesTab(service, snapshot, ask)
         ManagerTab.YOUR_MODS -> UserModsTab(service, snapshot)
     }
 }
 
 @Composable
-private fun ColumnScope.BundlesTab(service: BundleService, snapshot: Snapshot) {
+private fun ColumnScope.BundlesTab(service: BundleService, snapshot: Snapshot, ask: (TurnOff) -> Unit) {
     val bundles = snapshot.bundles().filter { !it.hidden() }.sortedWith(compareBy({ it.category().orEmpty() }, { it.name() }))
     if (bundles.isEmpty()) {
         EmptyState(tr("oneclient.ui.manager.no_bundles"))
         return
     }
     ScrollBody {
-        bundles.forEach { BundleCard(service, it) }
+        bundles.forEach { BundleCard(service, it, ask) }
     }
 }
 
 @Composable
-private fun BundleCard(service: BundleService, bundle: BundleView) {
+private fun BundleCard(service: BundleService, bundle: BundleView, ask: (TurnOff) -> Unit) {
     var expanded by remember(bundle.name()) { mutableStateOf(false) }
     val files = bundle.files().filter { !it.hidden() }
     Panel {
@@ -141,23 +181,29 @@ private fun BundleCard(service: BundleService, bundle: BundleView) {
             if (files.isNotEmpty()) {
                 TextButton(tr(if (expanded) "oneclient.ui.bundle.hide_files" else "oneclient.ui.bundle.show_files"), { expanded = !expanded }, size = ControlSize.Compact)
             }
-            Switch(bundle.enabled(), { service.setBundleEnabled(bundle.name(), it) }, stateLabel = false)
+            Switch(bundle.enabled(), { on ->
+                if (on) service.setBundleEnabled(bundle.name(), true)
+                else turnOff(service, bundle.name(), null, Choice.DISABLED, bundle.name(), ask) { service.setBundleEnabled(bundle.name(), false, it) }
+            }, stateLabel = false)
         }
-        if (expanded) files.forEach { FileControls(service, it, bundle.enabled()) }
+        if (expanded) files.forEach { FileControls(service, it, bundle.enabled(), ask) }
     }
 }
 
 @Composable
-private fun FileControls(service: BundleService, file: FileView, bundleEnabled: Boolean) {
+private fun FileControls(service: BundleService, file: FileView, bundleEnabled: Boolean, ask: (TurnOff) -> Unit) {
     FileRow(file) {
-        val set = { choice: Choice -> service.setFileChoice(file.bundle(), file.key(), choice) }
+        val turnOn = { service.setFileChoice(file.bundle(), file.key(), Choice.ENABLED) }
+        val leave = { choice: Choice ->
+            turnOff(service, file.bundle(), file.key(), choice, file.displayName(), ask) { service.setFileChoice(file.bundle(), file.key(), choice, it) }
+        }
         if (file.choice() == Choice.REMOVED) {
             Secondary(tr("oneclient.ui.file.removed"))
-            TextButton(tr("oneclient.ui.file.restore"), { set(Choice.ENABLED) }, enabled = bundleEnabled, size = ControlSize.Compact)
+            TextButton(tr("oneclient.ui.file.restore"), turnOn, enabled = bundleEnabled, size = ControlSize.Compact)
         } else {
             if (!file.installed() && file.choice() == Choice.ENABLED) Secondary(tr("oneclient.ui.file.pending"))
-            Switch(file.choice() == Choice.ENABLED, { set(if (it) Choice.ENABLED else Choice.DISABLED) }, enabled = bundleEnabled, stateLabel = false)
-            TextButton(tr("oneclient.ui.file.delete"), { set(Choice.REMOVED) }, enabled = bundleEnabled, style = ControlStyle.Danger, size = ControlSize.Compact)
+            Switch(file.choice() == Choice.ENABLED, { if (it) turnOn() else leave(Choice.DISABLED) }, enabled = bundleEnabled, stateLabel = false)
+            TextButton(tr("oneclient.ui.file.delete"), { leave(Choice.REMOVED) }, enabled = bundleEnabled, style = ControlStyle.Danger, size = ControlSize.Compact)
         }
     }
 }

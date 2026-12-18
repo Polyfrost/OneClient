@@ -435,4 +435,39 @@ class ChoicePlannerTest {
         assertEquals(Set.of("m:modrinth:gone"), state.removed, "kept until a bundle ships it");
         assertEquals(List.of(), new Setup(loaded.toArray(Bundle[]::new)).choose(BUNDLE, SODIUM, Choice.REMOVED).added());
     }
+
+    private static void turnOn(Setup setup, String bundle, String key) {
+        Planner.turnOn(setup.loaded, setup.taken, setup.choices, setup.tracked, setup.typeOptOuts, bundle, key);
+    }
+
+    @Test
+    void turningAModBackOnClearsEveryOffRecord() {
+        Setup setup = new Setup(bundle(BUNDLE, sodium(true)), bundle(SHARED, sodium(true))).trackDisabledSodium()
+            .choose(BUNDLE, SODIUM, Choice.DISABLED)
+            .choose(SHARED, SODIUM, Choice.REMOVED);
+        turnOn(setup, BUNDLE, SODIUM);
+        assertEquals(Map.of(), setup.choices);
+        assertEquals(List.of(new Rename("mods/sodium.jar.disabled", "mods/sodium.jar")), setup.plan().renames());
+
+        setup.taken.put(BUNDLE, false);
+        setup.taken.put(SHARED, false);
+        assertEquals(List.of("mods/sodium.jar.disabled"), setup.plan().removals(), "it goes with its bundles");
+    }
+
+    @Test
+    void turningOnAModThatIsOffWithoutARecordStoresTheChoice() {
+        Setup optional = new Setup(bundle(BUNDLE, sodium(false))).trackDisabledSodium().choose(BUNDLE, SODIUM, Choice.DISABLED);
+        turnOn(optional, BUNDLE, SODIUM);
+        assertEquals(Map.of(BUNDLE, Map.of(SODIUM, Choice.ENABLED)), optional.choices);
+
+        Setup declined = new Setup(optIn(BUNDLE, sodium(true))).choose(BUNDLE, SODIUM, Choice.REMOVED);
+        turnOn(declined, BUNDLE, SODIUM);
+        assertEquals(Map.of(BUNDLE, Map.of(SODIUM, Choice.ENABLED)), declined.choices);
+
+        Setup optedOut = new Setup(bundle(BUNDLE, sodium(true), NEWCOMER_FILE)).choose(BUNDLE, SODIUM, Choice.REMOVED);
+        assertEquals(List.of(), optedOut.added());
+        turnOn(optedOut, BUNDLE, SODIUM);
+        assertEquals(Map.of(BUNDLE, Map.of(SODIUM, Choice.ENABLED)), optedOut.choices);
+        assertTrue(optedOut.added().contains(SODIUM));
+    }
 }

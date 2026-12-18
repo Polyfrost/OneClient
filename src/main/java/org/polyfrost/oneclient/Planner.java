@@ -96,7 +96,7 @@ final class Planner {
         });
         for (Found f : found) {
             Target target = view.resolve(f.key(), null);
-            if (target == null || !present.add(f.key())) continue;
+            if (target == null || !target.file().sha1().equals(f.sha1()) || !present.add(f.key())) continue;
             tracked.values().removeIf(t -> t.key().equals(f.key()));
             tracked.put(f.path(), new Tracked(target.bundle(), f.key(), f.sha1()));
         }
@@ -210,6 +210,33 @@ final class Planner {
             choices.values().forEach(byKey -> byKey.remove(key, Choice.REMOVED));
         }
         choices.computeIfAbsent(bundle, b -> new TreeMap<>()).put(key, choice);
+    }
+
+    static void turnOn(
+        List<Bundle> loaded,
+        Map<String, Boolean> taken,
+        Map<String, Map<String, Choice>> choices,
+        Map<String, Tracked> tracked,
+        Map<String, Set<String>> typeOptOuts,
+        String bundle,
+        String key
+    ) {
+        Map<String, Map<String, Choice>> cleared = new TreeMap<>();
+        choices.forEach((name, byKey) -> {
+            Map<String, Choice> kept = new TreeMap<>(byKey);
+            if (kept.get(key) != Choice.ENABLED) kept.remove(key);
+            if (!kept.isEmpty()) cleared.put(name, kept);
+        });
+        Choices view = new Choices(loaded, taken, cleared, tracked, typeOptOuts);
+        boolean onWithoutARecord = loaded.stream().filter(b -> b.name().equals(bundle) && view.taken(b))
+            .anyMatch(b -> b.files().stream().anyMatch(f -> f.key().equals(key) && f.enabled()
+                && (view.trackedKeys.contains(key) || !view.optedOutTypes(b).contains(f.type()))));
+        if (!onWithoutARecord) {
+            choose(choices, bundle, key, Choice.ENABLED);
+            return;
+        }
+        choices.clear();
+        choices.putAll(cleared);
     }
 
     static void migrate(State state, List<Bundle> loaded) {

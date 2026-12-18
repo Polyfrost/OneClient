@@ -86,7 +86,7 @@ class PlannerTest {
     }
 
     @Test
-    void adoptsLauncherJars() {
+    void adoptsOnlyTheExactJarABundleShips() {
         Bundle perf = bundle("Performance",
             file("mods/sodium-2.jar", "m:modrinth:sodium", "s2", true),
             file("mods/lithium-2.jar", "m:modrinth:lithium", "l2", true),
@@ -96,19 +96,12 @@ class PlannerTest {
         Set<String> missing = new HashSet<>(Set.of("mods/lithium-1.jar"));
 
         Planner.adopt(List.of(perf), Map.of(), Map.of("Old", Map.of("m:modrinth:chat", Choice.REMOVED)), tracked, missing, List.of(
-            new Found("mods/sodium-1.jar", "m:modrinth:sodium", "s1"),
-            new Found("mods/lithium-1b.jar", "m:modrinth:lithium", "l1b"),
-            new Found("mods/chat-1.jar", "m:modrinth:chat", "c1"),
+            new Found("mods/sodium-3.jar", "m:modrinth:sodium", "s3"),
+            new Found("mods/my-lithium.jar", "m:modrinth:lithium", "l2"),
+            new Found("mods/chat-2.jar", "m:modrinth:chat", "c2"),
             new Found("mods/mine.jar", "m:modrinth:mine", "x")));
 
-        assertEquals(Map.of(
-            "mods/sodium-1.jar", new Tracked("Performance", "m:modrinth:sodium", "s1"),
-            "mods/lithium-1b.jar", new Tracked("Performance", "m:modrinth:lithium", "l1b")), tracked);
+        assertEquals(Map.of("mods/my-lithium.jar", new Tracked("Performance", "m:modrinth:lithium", "l2")), tracked);
         assertEquals(Set.of(), missing);
-
-        Plan plan = Planner.plan(List.of(perf), Map.of(), Map.of("Old", Map.of("m:modrinth:chat", Choice.REMOVED)), Set.of(), tracked, missing);
-        assertEquals(Set.of(
-            new Install("Performance", perf.files().get(0), "mods/sodium-1.jar", false),
-            new Install("Performance", perf.files().get(1), "mods/lithium-1b.jar", false)), Set.copyOf(plan.installs()));
     }
 }

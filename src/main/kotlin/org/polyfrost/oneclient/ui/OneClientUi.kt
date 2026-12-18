@@ -17,18 +17,26 @@ object OneClientUi : ClientModInitializer {
     private const val MARGIN = 4
     private val ICON: Identifier = Identifier.fromNamespaceAndPath("oneclient", "package")
 
+    private val POLYPLUS_MENUS = setOf(
+        "org.polyfrost.polyplus.client.gui.PolyPlusLobbyScreen",
+        "org.polyfrost.polyplus.client.gui.PolyPlusMainMenuScreen",
+    )
+
     private var promptMenu: Screen? = null
 
     override fun onInitializeClient() {
         if (polyPlusDrawsEntries()) return
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
-            if (screen !is TitleScreen) return@register
-            //? if >= 26.1 {
-            Screens.getWidgets(screen).add(button(screen))
-            //?} else {
-            /*Screens.getButtons(screen).add(button(screen))
-            *///?}
-            promptMenu = screen
+            if (screen is TitleScreen) {
+                //? if >= 26.1 {
+                Screens.getWidgets(screen).add(button(screen))
+                //?} else {
+                /*Screens.getButtons(screen).add(button(screen))
+                *///?}
+            } else if (screen.javaClass.name !in POLYPLUS_MENUS) {
+                return@register
+            }
+            if (currentScreen() === screen) promptMenu = screen
         }
         ClientTickEvents.END_CLIENT_TICK.register {
             val menu = promptMenu ?: return@register

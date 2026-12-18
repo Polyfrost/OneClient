@@ -28,10 +28,8 @@ class MenuPrompts : Function<Any?, Any?> {
         val parent = menu as? Screen
         val snapshot = BundleState.snapshot.value ?: return null
         val shown = BundleState.shown
-        if (!BundleState.onboarded) {
-            if (!shown.add("onboarding")) return null
-            if (OnboardingScreen.hasChoices(snapshot)) return OnboardingScreen(parent)
-            BundleState.markOnboarded()
+        if (!BundleState.onboarded && OnboardingScreen.hasChoices(snapshot)) {
+            return if (shown.add("onboarding")) OnboardingScreen(parent) else null
         }
         return when {
             snapshot.bundleOffers().isNotEmpty() && shown.add("bundles") -> BundleOfferScreen(parent)
