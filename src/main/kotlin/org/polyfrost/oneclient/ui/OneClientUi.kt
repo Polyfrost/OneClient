@@ -1,27 +1,32 @@
 package org.polyfrost.oneclient.ui
 
 import net.fabricmc.api.ClientModInitializer
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.gui.screens.TitleScreen
+//? if fabric {
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.Screens
-import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.gui.components.SpriteIconButton
 import net.minecraft.client.gui.components.Tooltip
-import net.minecraft.client.gui.screens.Screen
-import net.minecraft.client.gui.screens.TitleScreen
 import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
+//?} else {
+/*import org.polyfrost.oneconfig.api.event.v1.eventHandler
+import org.polyfrost.oneconfig.api.event.v1.events.TickEvent
+*///?}
 
 object OneClientUi : ClientModInitializer {
-    private const val SIZE = 20
-    private const val MARGIN = 4
-    private val ICON: Identifier = Identifier.fromNamespaceAndPath("oneclient", "package")
-
     private val POLYPLUS_MENUS = setOf(
         "org.polyfrost.polyplus.client.gui.PolyPlusLobbyScreen",
         "org.polyfrost.polyplus.client.gui.PolyPlusMainMenuScreen",
     )
 
+    //? if fabric {
+    private const val SIZE = 20
+    private const val MARGIN = 4
+    private val ICON: Identifier = Identifier.fromNamespaceAndPath("oneclient", "package")
     private var promptMenu: Screen? = null
 
     override fun onInitializeClient() {
@@ -42,14 +47,32 @@ object OneClientUi : ClientModInitializer {
             val menu = promptMenu ?: return@register
             promptMenu = null
             if (currentScreen() !== menu) return@register
-            (runCatching { MenuPrompts().apply(menu) }.getOrNull() as? Screen)?.let(::openScreen)
+            prompt(menu)
         }
+    }
+    //?} else {
+    /*private var lastScreen: Screen? = null
+
+    override fun onInitializeClient() {
+        if (polyPlusDrawsEntries()) return
+        eventHandler { _: TickEvent.End ->
+            val screen = currentScreen()
+            if (screen === lastScreen) return@eventHandler
+            lastScreen = screen
+            if (screen is TitleScreen || screen?.javaClass?.name in POLYPLUS_MENUS) prompt(screen)
+        }.register()
+    }
+    *///?}
+
+    private fun prompt(menu: Screen?) {
+        (runCatching { MenuPrompts().apply(menu) }.getOrNull() as? Screen)?.let(::openScreen)
     }
 
     private fun polyPlusDrawsEntries(): Boolean = FabricLoader.getInstance().getModContainer("polyplus")
         .map { it.metadata.containsCustomValue("polyplus:menu_api") }
         .orElse(false)
 
+    //? if fabric {
     private fun button(screen: Screen): SpriteIconButton {
         val count = BundlesBadge().asInt
         val label = Component.translatable("oneclient.ui.menu.tooltip").let {
@@ -64,4 +87,5 @@ object OneClientUi : ClientModInitializer {
                 it.setTooltip(Tooltip.create(label))
             }
     }
+    //?}
 }

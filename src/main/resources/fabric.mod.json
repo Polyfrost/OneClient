@@ -19,6 +19,7 @@
       }
     ]
   },
+  "mixins": ["mixins.oneclient.json"],
   "depends": {
     "minecraft": "${minor_mc_version}",
     "fabricloader": ">=0.16.0",

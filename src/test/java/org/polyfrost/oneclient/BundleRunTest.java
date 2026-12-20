@@ -221,7 +221,7 @@ class BundleRunTest {
             fabric.add(bundleRef);
         }
         JsonObject loaders = new JsonObject();
-        loaders.add("fabric", fabric);
+        loaders.add(UserModUpdater.LOADER, fabric);
         JsonObject versions = new JsonObject();
         versions.add(MC, loaders);
         JsonObject catalog = new JsonObject();

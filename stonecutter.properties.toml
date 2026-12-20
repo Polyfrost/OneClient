@@ -15,6 +15,14 @@ loomx.loom_version = "1.19-SNAPSHOT"
 
 publish.modrinth = "tk06RdIN"
 
+["1.8.9"]
+deps.fabric_loader = "0.20.1"
+mod.mc_compat = "1.8.9"
+mod.mc_releases = "1.8.9"
+feather_build = 2
+deps.osl_core = "0.11.0+mc14w27a-mc1.14.4"
+deps.osl_keybinds = "0.3.0+mc13w36a-mc17w15a"
+
 ["1.21.1"]
 mod.mc_compat = "1.21.1"
 mod.mc_releases = "1.21.1"

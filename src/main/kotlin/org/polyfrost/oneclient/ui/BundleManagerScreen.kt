@@ -26,7 +26,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import org.polyfrost.design.ui.ExperimentalDesignUiApi
 import org.polyfrost.design.ui.components.Badge
@@ -143,7 +142,7 @@ private fun RowScope.CheckFooter(service: BundleService, snapshot: Snapshot) {
     IconButton("refresh", tr("oneclient.ui.manager.check_now"), {
         checking = true
         service.checkNow().whenComplete { _, error ->
-            Minecraft.getInstance().execute {
+            onMainThread {
                 checking = false
                 BundleState.refresh()
                 if (error != null) Toasts.show(tr("oneclient.ui.manager.check_failed", error.cause?.message ?: error.message ?: ""), StatusTone.Danger)
@@ -178,7 +177,7 @@ internal fun DependentsDialog(off: TurnOff, close: () -> Unit) {
 
 internal fun turnOff(service: BundleService, bundle: String, key: String?, choice: Choice, name: String, ask: (TurnOff) -> Unit, apply: (List<String>) -> Unit) {
     service.leaving(bundle, key, choice).whenComplete { leaving, error ->
-        Minecraft.getInstance().execute {
+        onMainThread {
             when {
                 error != null -> Toasts.show(tr("oneclient.ui.disable.failed", error.cause?.message ?: error.message ?: ""), StatusTone.Danger)
                 leaving.dependents().isEmpty() -> apply(emptyList())

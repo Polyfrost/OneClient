@@ -335,7 +335,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     private static JsonArray entriesFor(JsonObject catalog, String mcVersion) {
         JsonObject versions = catalog.getAsJsonObject("versions");
         JsonObject loaders = versions == null ? null : versions.getAsJsonObject(mcVersion);
-        JsonArray entries = loaders == null ? null : loaders.getAsJsonArray("fabric");
+        JsonArray entries = loaders == null ? null : loaders.getAsJsonArray(UserModUpdater.LOADER);
         return entries == null ? new JsonArray() : entries;
     }
 

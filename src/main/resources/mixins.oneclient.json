@@ -1,0 +1,12 @@
+{
+  "package": "org.polyfrost.oneclient.mixin",
+  "required": true,
+  "compatibilityLevel": "JAVA_21",
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "minVersion": "0.8",
+  "client": [
+    "MixinTitleScreen"
+  ]
+}

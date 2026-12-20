@@ -16,7 +16,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.net.URI
+//? if fabric {
 import net.minecraft.client.gui.screens.ConfirmLinkScreen
+//?} else {
+/*import org.polyfrost.oneconfig.api.platform.v1.DesktopHelper
+import org.polyfrost.oneconfig.utils.v1.Multithreading
+*///?}
 import net.minecraft.client.gui.screens.Screen
 import org.polyfrost.design.ui.ExperimentalDesignUiApi
 import org.polyfrost.design.ui.components.Checkbox
@@ -144,11 +149,19 @@ internal fun UpdateSummary(update: UserUpdate, modifier: Modifier = Modifier) {
     }
 }
 
+private fun openLink(screen: Screen, url: URI) {
+    //? if fabric {
+    ConfirmLinkScreen.confirmLinkNow(screen, url)
+    //?} else {
+    /*Multithreading.submit { DesktopHelper.browse(url) }
+    *///?}
+}
+
 @Composable
 internal fun Changelog(update: UserUpdate, screen: Screen) {
     if (update.provider() != "modrinth") return
     val url = URI.create("https://modrinth.com/project/${update.projectId()}/version/${update.toVersionId()}")
-    IconButton("external-link", tr("oneclient.ui.updates.view_changelog"), { ConfirmLinkScreen.confirmLinkNow(screen, url) })
+    IconButton("external-link", tr("oneclient.ui.updates.view_changelog"), { openLink(screen, url) })
 }
 
 internal class OnboardingScreen(parent: Screen?) : OneConfigComposeScreen(previous = parent, renderMode = RenderMode.Continuous) {

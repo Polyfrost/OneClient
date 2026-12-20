@@ -4,6 +4,7 @@ import dev.kikugie.loomx.LoomCompatDependencyExtension
 import dev.kikugie.loomx.LoomCompatProjectExtension
 import dev.kikugie.stonecutter.build.StonecutterBuildExtension
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
+import net.ornithemc.ploceus.api.PloceusGradleExtensionApi
 import org.gradle.kotlin.dsl.getByName
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmExtension
 
@@ -13,13 +14,29 @@ plugins {
     kotlin("plugin.compose")
     id("dev.kikugie.loom-back-compat")
     id("net.fabricmc.fabric-loom-remap") version "1.19-SNAPSHOT" apply false
+    id("ploceus") version "1.17.4" apply false
     id("me.modmuss50.mod-publish-plugin")
 }
 
 val stonecutter = extensions.getByName("stonecutter") as StonecutterBuildExtension
 val loomx = extensions.getByType<LoomCompatProjectExtension>()
 val mcVersion = stonecutter.current.version
-val loader = "fabric"
+val isOrnithe = mcVersion == "1.8.9"
+val loader = if (isOrnithe) "ornithe" else "fabric"
+val ploceus = if (isOrnithe) {
+    pluginManager.apply("net.fabricmc.fabric-loom-remap")
+    pluginManager.apply("ploceus")
+
+    configurations.configureEach {
+        exclude(group = "org.lwjgl.lwjgl")
+    }
+
+    extensions.getByType<PloceusGradleExtensionApi>().apply {
+        setIntermediaryGeneration(2)
+    }
+} else {
+    null
+}
 
 run {
     val (version, loader) = stonecutter.current.project.split("-", limit = 2)
@@ -57,6 +74,12 @@ repositories {
         filter { groups.forEach(::includeGroup) }
     }
 
+    if (isOrnithe) {
+        exclusiveContent {
+            forRepository { mavenCentral() }
+            filter { includeGroup("org.lwjgl") }
+        }
+    }
     mavenLocal()
     mavenCentral()
     google()
@@ -96,6 +119,10 @@ val flkCoroutinesVersion: String = configurations.detachedConfiguration(
     .version
 
 configurations.all {
+    exclude(group = "org.jetbrains.skiko")
+    for (module in listOf("ui", "ui-desktop", "ui-skiko", "ui-skiko-desktop")) {
+        exclude(group = "org.jetbrains.compose.ui", module = module)
+    }
     resolutionStrategy.eachDependency {
         flkProvidedVersions["${requested.group}:${requested.name}"]?.let { useVersion(it) }
         if (requested.group == "net.kyori" && requested.name == "adventure-platform-fabric" && requested.version == "7.0.0-SNAPSHOT") {
@@ -105,7 +132,7 @@ configurations.all {
 }
 
 val javaVersion = when {
-    stonecutter.current.parsed >= "26.1" -> 25
+    isOrnithe || stonecutter.current.parsed >= "26.1" -> 25
     else -> 21
 }
 
@@ -129,12 +156,20 @@ val loomExt = extensions.getByName<LoomGradleExtensionAPI>("loom")
 dependencies {
     minecraft("com.mojang:minecraft:$mcVersion")
 
-    dependencies.extensions.getByType<LoomCompatDependencyExtension>().applyMojangMappings()
+    if (isOrnithe) {
+        mappings(ploceus!!.featherMappings(property("feather_build") as String))
+        modImplementation("net.ornithemc.osl-gen2:core:${property("deps.osl_core")}")
+        modImplementation("net.ornithemc.osl-gen2:keybinds:${property("deps.osl_keybinds")}")
+    } else {
+        dependencies.extensions.getByType<LoomCompatDependencyExtension>().applyMojangMappings()
+    }
 
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
 
-    modLocalRuntime("me.djtheredstoner:DevAuth-fabric:$devauthVersion")
-    modImplementation("net.fabricmc.fabric-api:fabric-api:${property("deps.fabric_api")}")
+    if (!isOrnithe) {
+        modLocalRuntime("me.djtheredstoner:DevAuth-fabric:$devauthVersion")
+        modImplementation("net.fabricmc.fabric-api:fabric-api:${property("deps.fabric_api")}")
+    }
     modImplementation("net.fabricmc:fabric-loader:$fabricLoaderVersion")
     runtimeOnly("net.fabricmc:fabric-language-kotlin:$fabricLanguageKotlinVersion")
 
@@ -182,11 +217,12 @@ val modOutputGroup = sourceSets.main.get().output
 
 loomExt.runs.configureEach {
     ideConfigGenerated(true)
-    runDir("../../run")
+    runDir(if (isOrnithe) "../../run/ornithe" else "../../run")
     vmArg("-Dfabric.classPathGroups=$modOutputGroup")
 }
 loomExt.runs.named("client") {
     client()
+    if (isOrnithe && System.getProperty("os.name").startsWith("Mac")) vmArg("-XstartOnFirstThread")
 }
 
 tasks.withType<ProcessResources>().configureEach {
@@ -198,7 +234,15 @@ tasks.withType<ProcessResources>().configureEach {
     inputs.property("minorMcVersion", minecraftPredicate)
     inputs.property("oneconfigVersion", oneconfigVersion)
     inputs.property("polycomposeVersion", polycomposeVersion)
+    val isOrnithe = isOrnithe
+    if (!isOrnithe) exclude("mixins.oneclient.json")
     filesMatching("fabric.mod.json") {
+        filter { line ->
+            when {
+                isOrnithe -> line.takeUnless { "\"fabric-api\"" in it }?.replace("\"java\": \">=21\"", "\"java\": \">=25\"")
+                else -> line.takeUnless { "\"mixins\"" in it }
+            }
+        }
         expand(
             mapOf(
                 "mod_id" to modId,

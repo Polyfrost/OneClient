@@ -13,6 +13,7 @@ Changes load on the next restart. On Windows, old jars the game has open are rep
 
 ## Supported versions
 
+- Minecraft 1.8.9 on Ornithe.
 - Minecraft 1.21.1, 1.21.11, 26.1, 26.2, 26.3 and 26.4 on Fabric.
 
 ## Support

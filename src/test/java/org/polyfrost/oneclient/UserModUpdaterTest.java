@@ -90,7 +90,7 @@ class UserModUpdaterTest {
         assertEquals(List.of(new UserUpdate("aaaa", "mods/sodium.jar", "modrinth", "P", "Sodium", "1.0", "2.0", "v2")),
             check.updates());
         JsonObject sent = JsonParser.parseString(posted.get("/v2/version_files/update")).getAsJsonObject();
-        assertEquals("[\"fabric\"]", sent.get("loaders").toString());
+        assertEquals("[\"" + UserModUpdater.LOADER + "\"]", sent.get("loaders").toString());
         assertEquals("[\"1.21.1\"]", sent.get("game_versions").toString());
     }
 

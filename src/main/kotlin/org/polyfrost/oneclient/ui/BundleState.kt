@@ -18,7 +18,7 @@ internal object BundleState {
         val service = BundleService.get() ?: return null
         if (listening !== service) {
             listening = service
-            service.addListener { Minecraft.getInstance().execute(::refresh) }
+            service.addListener { onMainThread(::refresh) }
             refresh()
         }
         return service
@@ -40,12 +40,22 @@ internal object BundleState {
 
 internal fun tr(key: String, vararg args: Any): String = Component.translatable(key, *args).string
 
+internal fun onMainThread(action: () -> Unit) {
+    //? if fabric {
+    Minecraft.getInstance().execute(action)
+    //?} else {
+    /*Minecraft.getInstance().executeTask(action)
+    *///?}
+}
+
 internal fun openScreen(screen: Screen?) {
     val mc = Minecraft.getInstance()
     //? if >= 26.2 {
     mc.gui.setScreen(screen)
-    //?} else {
+    //?} elif fabric {
     /*mc.setScreen(screen)
+    *///?} else {
+    /*mc.openScreen(screen)
     *///?}
 }
 

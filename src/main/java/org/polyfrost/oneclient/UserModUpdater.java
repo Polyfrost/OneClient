@@ -39,7 +39,11 @@ public final class UserModUpdater {
     private static final Logger LOG = LoggerFactory.getLogger("UserModUpdater");
     public static final Duration CHECK_BUDGET = Duration.ofSeconds(8);
     private static final String USER_AGENT = "Polyfrost/oneclient";
-    private static final String LOADER = "fabric";
+    //? if fabric {
+    static final String LOADER = "fabric";
+    //?} else {
+    /*static final String LOADER = "ornithe";
+    *///?}
     private static final String DISABLED = ".disabled";
     private static final Comparator<JsonObject> NEWEST_RELEASE = Comparator
         .comparing((JsonObject v) -> "release".equals(BundleUpdater.string(v, "version_type")))
