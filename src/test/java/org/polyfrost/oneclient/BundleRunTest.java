@@ -1655,11 +1655,42 @@ class BundleRunTest {
         assertTrue(Files.exists(mods("b.jar")), "the run after onboarding installs");
     }
 
+    @Test
+    void aModpackInstallSkipsOnboardingAndKeepsItsSwitchedOffMods() throws Exception {
+        Files.delete(game.resolve(".bundleupdater/state.json"));
+        byte[] a = jar("a", "1"), b = jar("b", "1"), c = jar("c", "1"), extra = jar("extra", "1");
+        publish("one.mrpack", mod("a", a), mod("b", b), mod("c", c), new Shipped("mods/extra.jar", "extra", extra, true, null, true, false));
+        Files.createDirectories(game.resolve("mods"));
+        Files.write(mods("a.jar"), a);
+        Files.write(mods("b.jar.disabled"), b);
+
+        BundleUpdater updater = run(true);
+        assertTrue(updater.state.onboarded);
+        assertEquals(Map.of("a.jar", sha1(a), "b.jar.disabled", sha1(b), "c.jar", sha1(c)), contents());
+        assertEquals(Set.of("mods/a.jar", "mods/b.jar.disabled", "mods/c.jar"), updater.state.files.keySet());
+        assertEquals(List.of(), updater.snapshot(false).optionalOffers());
+    }
+
+    @Test
+    void aBundleTurnedOffBeforeFinishingOnboardingIsNotTurnedIntoAModpackInstall() throws Exception {
+        Files.delete(game.resolve(".bundleupdater/state.json"));
+        byte[] a = jar("a", "1");
+        publish("one.mrpack", mod("a", a));
+        Files.createDirectories(game.resolve("mods"));
+        Files.write(mods("a.jar"), a);
+
+        BundleUpdater updater = updater();
+        updater.config.bundles.put(BUNDLE, false);
+        updater.run(true);
+        assertFalse(updater.state.onboarded);
+        assertEquals(false, updater.config.bundles.get(BUNDLE));
+    }
+
     private BundleUpdater declineAtOnboarding(boolean irisNeedsSodium) throws Exception {
         Files.delete(game.resolve(".bundleupdater/state.json"));
         byte[] sodium = jar("sodium", "1");
         byte[] iris = jar("iris", "1", irisNeedsSodium ? depends("sodium") : "");
-        publish("one.mrpack", mod("sodium", sodium), new Shipped("mods/iris.jar", "iris", iris, true, null, true, false));
+        publish("one.mrpack", mod("sodium", sodium), mod("other", jar("other", "1")), new Shipped("mods/iris.jar", "iris", iris, true, null, true, false));
         Files.createDirectories(game.resolve("mods"));
         Files.write(mods("sodium-mine.jar"), sodium);
         Files.write(mods("iris-mine.jar"), iris);
@@ -1701,7 +1732,7 @@ class BundleRunTest {
     void decliningEveryBundleThatShipsALibraryAtOnboardingKeepsItForTheUsersMod() throws Exception {
         Files.delete(game.resolve(".bundleupdater/state.json"));
         byte[] lib = jar("lib", "1");
-        publish(Map.of("one.mrpack", BUNDLE, "other.mrpack", "Other Bundle"), mod("lib", lib));
+        publish(Map.of("one.mrpack", BUNDLE, "other.mrpack", "Other Bundle"), mod("lib", lib), mod("other", jar("other", "1")));
         Files.createDirectories(game.resolve("mods"));
         Files.write(mods("lib.jar"), lib);
         Files.write(mods("mine.jar"), jar("mine", "1", depends("lib")));
@@ -1728,7 +1759,7 @@ class BundleRunTest {
     private BundleServiceImpl libraryTheUsersModNeeds() throws Exception {
         Files.delete(game.resolve(".bundleupdater/state.json"));
         byte[] lib = jar("lib", "1");
-        publish("one.mrpack", mod("lib", lib));
+        publish("one.mrpack", mod("lib", lib), mod("other", jar("other", "1")));
         Files.createDirectories(game.resolve("mods"));
         Files.write(mods("lib.jar"), lib);
         Files.write(mods("mine.jar"), jar("mine", "1", depends("lib")));
@@ -1752,7 +1783,7 @@ class BundleRunTest {
         assertEquals(true, updater.config.bundles.get(BUNDLE), "only the manager turns a bundle off");
         assertTrue(updater.state.answeredBundles.contains(BUNDLE));
         assertTrue(Files.exists(mods("lib.jar")), "the user's mod still needs it");
-        assertEquals(Set.of("mods/lib.jar"), updater.state.files.keySet());
+        assertEquals(Set.of("mods/lib.jar", "mods/other.jar"), updater.state.files.keySet());
     }
 
     @Test

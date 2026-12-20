@@ -221,6 +221,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
 
         Map<String, String> mods = scanMods();
+        if (complete && !state.onboarded) recognizeModpack(mods);
         followHandEdits(mods);
 
         Set<String> missing = new HashSet<>();
@@ -357,6 +358,38 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             || !Planner.basePath(rel).endsWith(".jar")
             || state.pending.containsKey(rel) && state.pending.get(rel).want() == null);
         return jars;
+    }
+
+    private void recognizeModpack(Map<String, String> mods) throws IOException {
+        if (loaded.stream().anyMatch(bundle -> bundle.enabledByDefault() && !taken(bundle))) return;
+        Set<String> on = new HashSet<>();
+        Set<String> off = new HashSet<>();
+        mods.forEach((path, sha1) -> (path.endsWith(DISABLED) ? off : on).add(sha1));
+        off.removeAll(on);
+        Set<String> have = new HashSet<>(on);
+        have.addAll(off);
+        if (!mostlyInstalled(loaded.stream().filter(this::taken).toList(), have)) return;
+
+        LOG.info("Most of the bundles' mods are already installed; keeping every bundle on without asking");
+        for (Bundle bundle : loaded) {
+            if (!taken(bundle) && mostlyInstalled(List.of(bundle), have)) config.bundles.put(bundle.name(), true);
+            if (!taken(bundle)) continue;
+            for (BundleFile file : bundle.files()) {
+                if (off.contains(file.sha1())) choose(bundle.name(), file.key(), Choice.DISABLED);
+                if (file.optional()) state.answeredOptional.add(bundle.name() + "/" + file.key());
+            }
+        }
+        saveConfig();
+        state.answeredBundles.addAll(Planner.bundleOffers(loaded, state.answeredBundles));
+        state.onboarded = true;
+    }
+
+    private static boolean mostlyInstalled(List<Bundle> bundles, Set<String> have) {
+        Set<String> shipped = bundles.stream().flatMap(bundle -> bundle.files().stream())
+            .filter(file -> file.enabled() && file.path().startsWith("mods/"))
+            .map(BundleFile::sha1)
+            .collect(Collectors.toSet());
+        return shipped.stream().filter(have::contains).count() * 2 > shipped.size();
     }
 
     private void followHandEdits(Map<String, String> mods) throws IOException {
