@@ -11,6 +11,7 @@ import net.fabricmc.loader.api.Version;
 import net.fabricmc.loader.api.VersionParsingException;
 import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
 import net.fabricmc.loader.api.metadata.ModDependency;
+import net.fabricmc.loader.api.metadata.version.VersionPredicate;
 import org.polyfrost.oneclient.Deleter.Pending;
 import org.polyfrost.oneclient.Planner.Bundle;
 import org.polyfrost.oneclient.Planner.BundleFile;
@@ -118,6 +119,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     Config config;
     State state;
     Set<String> ownDependencies = Set.of();
+    Version loaderVersion;
     private List<Bundle> loaded = List.of();
     private final Map<String, Long> sizes = new HashMap<>();
     private Map<String, Info> projects = Map.of();
@@ -151,6 +153,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         FabricLoader loader = FabricLoader.getInstance();
         String mc = loader.getModContainer("minecraft").orElseThrow().getMetadata().getVersion().getFriendlyString();
         init(loader.getGameDir(), loader.getConfigDir().resolve("bundleupdater.json"), mc, MODRINTH_API);
+        loaderVersion = loader.getModContainer("fabricloader").orElseThrow().getMetadata().getVersion();
         Path mods = game.resolve("mods");
         locked = path -> WINDOWS && mods.equals(path.getParent()) && path.getFileName().toString().endsWith(".jar") && Files.exists(path);
         ownDependencies = loader.getModContainer("oneclient").orElseThrow().getMetadata().getDependencies().stream()
@@ -478,6 +481,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         Map<Install, Path> staged = downloadAll(needed);
         if (staged == null) return false;
         onDisk.forEach(install -> staged.put(install, game.resolve(install.target())));
+        if (loaderTooOld(plan, staged)) return false;
 
         List<String> installed = new ArrayList<>();
         List<String> updated = new ArrayList<>();
@@ -549,6 +553,45 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         if (!updated.isEmpty()) notice(Kind.UPDATED, null, updated);
         if (!removed.isEmpty()) notice(Kind.REMOVED, null, removed);
         return true;
+    }
+
+    private boolean loaderTooOld(Plan plan, Map<Install, Path> staged) {
+        Set<String> needs = new TreeSet<>();
+        staged.forEach((install, jar) -> {
+            if (!install.disabled()) needs.addAll(unmetLoader(jar));
+        });
+        for (Rename rename : plan.renames()) {
+            if (!rename.to().endsWith(DISABLED)) needs.addAll(unmetLoader(content(rename.from())));
+        }
+        if (needs.isEmpty()) return false;
+        LOG.warn("Not applying the bundles: Fabric Loader is {}, mods need {}", loaderVersion, needs);
+        notice(Kind.FAILED, updateLoader(needs) + " Your mods stay as they are until then.", List.of());
+        return true;
+    }
+
+    private String updateLoader(Set<String> needs) {
+        return "Fabric Loader " + loaderVersion.getFriendlyString() + " is too old, some mods need "
+            + String.join(", ", needs) + ". Update Fabric Loader to get them.";
+    }
+
+    private List<String> unmetLoader(Path jar) {
+        if (loaderVersion == null) return List.of();
+        try (ZipFile zip = new ZipFile(jar.toFile())) {
+            ZipEntry entry = zip.getEntry("fabric.mod.json");
+            if (entry == null || !(metadata(zip.getInputStream(entry)).get("depends") instanceof JsonObject depends)) return List.of();
+            JsonElement wanted = depends.get("fabricloader");
+            if (wanted == null) return List.of();
+            List<String> ranges = new ArrayList<>();
+            if (wanted instanceof JsonArray any) any.forEach(range -> ranges.add(range.getAsString()));
+            else ranges.add(wanted.getAsString());
+            for (VersionPredicate range : VersionPredicate.parse(ranges)) {
+                if (range.test(loaderVersion)) return List.of();
+            }
+            return ranges;
+        } catch (Exception e) {
+            LOG.warn("Could not read which Fabric Loader {} needs", jar, e);
+            return List.of();
+        }
     }
 
     private boolean stillOnDisk(Install install) {
@@ -1026,6 +1069,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         List<UserUpdate> left = new ArrayList<>();
         List<String> installed = new ArrayList<>();
         Set<String> settled = settledProjects(hashes);
+        Set<String> loaderNeeds = new TreeSet<>();
         for (UserUpdate update : state.userUpdates) {
             if (!hashes.contains(update.hash())) {
                 left.add(update);
@@ -1036,6 +1080,12 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
                 Staged staged = userMods.download(update, dir.resolve(Deleter.STAGING));
                 String to = "mods/" + staged.fileName();
                 resolve(to);
+                List<String> unmet = unmetLoader(staged.file());
+                if (!unmet.isEmpty()) {
+                    loaderNeeds.addAll(unmet);
+                    left.add(update);
+                    continue;
+                }
                 if (settled != null) installDependencies(staged, settled, installed, 1);
                 swap(update.path(), stage(staged.file()), to);
                 updated.add(to);
@@ -1051,6 +1101,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         if (!installed.isEmpty()) notice(Kind.INSTALLED, null, installed);
         if (!updated.isEmpty()) notice(Kind.UPDATED, null, updated);
         if (!failed.isEmpty()) notice(Kind.FAILED, "Could not update every mod", failed);
+        if (!loaderNeeds.isEmpty()) notice(Kind.FAILED, updateLoader(loaderNeeds), List.of());
         commit();
         finishAfterExit();
         noticeRestart();

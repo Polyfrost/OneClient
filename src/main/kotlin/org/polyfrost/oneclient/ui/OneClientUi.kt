@@ -22,49 +22,34 @@ object OneClientUi : ClientModInitializer {
         "org.polyfrost.polyplus.client.gui.PolyPlusLobbyScreen",
         "org.polyfrost.polyplus.client.gui.PolyPlusMainMenuScreen",
     )
+    private val trigger = PromptTrigger()
 
     //? if fabric {
     private const val SIZE = 20
     private const val MARGIN = 4
     private val ICON: Identifier = Identifier.fromNamespaceAndPath("oneclient", "package")
-    private var promptMenu: Screen? = null
 
     override fun onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register { prompt() }
         if (polyPlusDrawsEntries()) return
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
-            if (screen is TitleScreen) {
-                //? if >= 26.1 {
-                Screens.getWidgets(screen).add(button(screen))
-                //?} else {
-                /*Screens.getButtons(screen).add(button(screen))
-                *///?}
-            } else if (screen.javaClass.name !in POLYPLUS_MENUS) {
-                return@register
-            }
-            if (currentScreen() === screen) promptMenu = screen
-        }
-        ClientTickEvents.END_CLIENT_TICK.register {
-            val menu = promptMenu ?: return@register
-            promptMenu = null
-            if (currentScreen() !== menu) return@register
-            prompt(menu)
+            if (screen !is TitleScreen) return@register
+            //? if >= 26.1 {
+            Screens.getWidgets(screen).add(button(screen))
+            //?} else {
+            /*Screens.getButtons(screen).add(button(screen))
+            *///?}
         }
     }
     //?} else {
-    /*private var lastScreen: Screen? = null
-
-    override fun onInitializeClient() {
-        if (polyPlusDrawsEntries()) return
-        eventHandler { _: TickEvent.End ->
-            val screen = currentScreen()
-            if (screen === lastScreen) return@eventHandler
-            lastScreen = screen
-            if (screen is TitleScreen || screen?.javaClass?.name in POLYPLUS_MENUS) prompt(screen)
-        }.register()
+    /*override fun onInitializeClient() {
+        eventHandler { _: TickEvent.End -> prompt() }.register()
     }
     *///?}
 
-    private fun prompt(menu: Screen?) {
+    private fun prompt() {
+        val menu = currentScreen()?.takeIf { it is TitleScreen || it.javaClass.name in POLYPLUS_MENUS }
+        if (!trigger.due(menu, BundleState.current())) return
         (runCatching { MenuPrompts().apply(menu) }.getOrNull() as? Screen)?.let(::openScreen)
     }
 

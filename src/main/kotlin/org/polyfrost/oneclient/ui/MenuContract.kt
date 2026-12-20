@@ -2,6 +2,7 @@ package org.polyfrost.oneclient.ui
 
 import net.minecraft.client.gui.screens.Screen
 import org.polyfrost.oneclient.api.BundleService.Notice
+import org.polyfrost.oneclient.api.BundleService.Snapshot
 import org.polyfrost.oneclient.api.BundleService.UpdateMode
 import org.polyfrost.oneconfig.api.notifications.v1.Notifications
 import java.util.function.Function
@@ -56,5 +57,19 @@ class MenuPrompts : Function<Any?, Any?> {
         val names = files.take(MAX_LISTED_FILES).joinToString(", ") { it.substringAfterLast('/') }
         val extra = files.size - MAX_LISTED_FILES
         return if (extra > 0) names + tr("oneclient.ui.notice.more", extra) else names
+    }
+}
+
+internal class PromptTrigger {
+    private var lastMenu: Any? = null
+    private var lastSnapshot: Snapshot? = null
+
+    fun due(menu: Any?, snapshot: Snapshot?): Boolean {
+        if (menu == null) lastMenu = null
+        if (menu == null || snapshot == null || snapshot.busy()) return false
+        if (menu === lastMenu && snapshot === lastSnapshot) return false
+        lastMenu = menu
+        lastSnapshot = snapshot
+        return true
     }
 }

@@ -14,6 +14,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MenuPromptsTest {
     @AfterEach
@@ -25,7 +26,7 @@ class MenuPromptsTest {
     @Test
     void onboardingWaitsUntilTheCatalogHasLoaded() {
         List<String> calls = new ArrayList<>();
-        Snapshot empty = new Snapshot(List.of(), List.of(), List.of(), List.of(), UpdateMode.PROMPT, true, false, 0, false);
+        Snapshot empty = snapshot(true);
         BundleService.INSTANCE.set((BundleService) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{BundleService.class}, (proxy, method, args) -> {
                 calls.add(method.getName());
@@ -39,5 +40,23 @@ class MenuPromptsTest {
         assertNull(new MenuPrompts().apply(null));
         assertFalse(calls.contains("markOnboarded"));
         assertEquals(Set.of(), BundleState.INSTANCE.getShown());
+    }
+
+    @Test
+    void promptsAgainOnceTheUpdaterFinishesOnAnOpenMenu() {
+        PromptTrigger trigger = new PromptTrigger();
+        Object menu = new Object();
+        Snapshot loaded = snapshot(false);
+        assertFalse(trigger.due(menu, null));
+        assertFalse(trigger.due(menu, snapshot(true)));
+        assertTrue(trigger.due(menu, loaded));
+        assertFalse(trigger.due(menu, loaded));
+        assertTrue(trigger.due(menu, snapshot(false)));
+        assertFalse(trigger.due(null, loaded));
+        assertTrue(trigger.due(menu, loaded));
+    }
+
+    private static Snapshot snapshot(boolean busy) {
+        return new Snapshot(List.of(), List.of(), List.of(), List.of(), UpdateMode.PROMPT, busy, false, 0, false);
     }
 }

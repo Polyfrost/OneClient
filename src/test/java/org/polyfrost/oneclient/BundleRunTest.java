@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpServer;
+import net.fabricmc.loader.api.Version;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -1238,6 +1239,63 @@ class BundleRunTest {
     }
 
     @Test
+    void nothingChangesWhileTheLoaderIsTooOld() throws Exception {
+        byte[] old = jar("a", "1"), off = jar("off", "1", loader("\">=0.20.1\""));
+        publish("one.mrpack", mod("a", old), new Shipped("mods/off.jar", "off", off, true, null, true, false));
+        BundleUpdater updater = onLoader("0.19.5");
+        updater.run(true);
+        assertEquals(Set.of("a.jar"), contents().keySet(), "a mod that is off does not count");
+
+        publish("two.mrpack", mod("a", jar("a", "2", loader("[\"<0.10\",\">=0.20.1\"]"))), mod("b", jar("b", "1")));
+        etag = "\"v2\"";
+        updater = onLoader("0.19.5");
+        updater.run(true);
+        assertEquals(Map.of("a.jar", sha1(old)), contents());
+        assertTrue(updater.drainNotices().stream()
+            .anyMatch(n -> n.kind() == Kind.FAILED && n.message().contains("0.19.5") && n.message().contains(">=0.20.1")));
+
+        updater = onLoader("0.20.1");
+        updater.run(false);
+        assertEquals(Set.of("a.jar", "b.jar"), contents().keySet());
+        assertEquals(List.of(), updater.drainNotices().stream().filter(n -> n.kind() == Kind.FAILED).toList());
+    }
+
+    @Test
+    void aModIsNotSwitchedOnWhileTheLoaderIsTooOld() throws Exception {
+        publish("one.mrpack", mod("a", jar("a", "1", loader("\">=0.20\""))));
+        run(true);
+        BundleUpdater updater = onLoader("0.19.5");
+        updater.choose(BUNDLE, "e:ext:a", Choice.DISABLED);
+        updater.run(false);
+        assertEquals(Set.of("a.jar.disabled"), contents().keySet());
+        updater.choose(BUNDLE, "e:ext:a", Choice.ENABLED);
+        updater.run(false);
+        assertEquals(Set.of("a.jar.disabled"), contents().keySet());
+    }
+
+    @Test
+    void aUserUpdateWaitsForANewerLoader() throws Exception {
+        byte[] mine = userJar();
+        serveUserUpdate(mine, jar("mine", "2", loader("\">=0.20\"")));
+        BundleUpdater updater = onLoader("0.19.5");
+        updater.run(true);
+        updater.applyUserUpdates(List.of(sha1(mine)));
+        assertArrayEquals(mine, Files.readAllBytes(mods("mine.jar")));
+        assertEquals(1, updater.state.userUpdates.size(), "still offered later");
+        assertTrue(updater.drainNotices().stream().anyMatch(n -> n.kind() == Kind.FAILED && n.message().contains(">=0.20")));
+    }
+
+    private BundleUpdater onLoader(String version) throws Exception {
+        BundleUpdater updater = updater();
+        updater.loaderVersion = Version.parse(version);
+        return updater;
+    }
+
+    private static String loader(String range) {
+        return ",\"depends\":{\"fabricloader\":" + range + "}";
+    }
+
+    @Test
     void hidingABundledModSwitchesItOff() throws Exception {
         publish("one.mrpack", mod("a", jar("a", "1")));
         run(true);
@@ -1351,7 +1409,10 @@ class BundleRunTest {
     }
 
     private byte[] serveUserUpdate(byte[] installed) throws Exception {
-        byte[] newer = jar("mine", "2");
+        return serveUserUpdate(installed, jar("mine", "2"));
+    }
+
+    private byte[] serveUserUpdate(byte[] installed, byte[] newer) throws Exception {
         String hash = sha1(installed);
         routes.put("/v2/version_files", ("{\"" + hash + "\":{\"id\":\"v1\",\"project_id\":\"P\",\"version_number\":\"1\","
             + "\"date_published\":\"2025-01-01T00:00:00Z\"}}").getBytes(StandardCharsets.UTF_8));
