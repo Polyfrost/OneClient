@@ -51,7 +51,7 @@ val minecraftPredicate = property("mod.mc_compat") as String
 val fabricLoaderVersion = property("deps.fabric_loader") as String
 val fabricLanguageKotlinVersion = property("deps.fabric_language_kotlin") as String
 val kotlinVersion = property("deps.kotlin") as String
-val mixinExtrasVersion = property("deps.mixin_extras") as String
+val junitVersion = property("deps.junit") as String
 val devauthVersion = property("deps.devauth") as String
 
 val flkProvidedModules = setOf(
@@ -66,6 +66,7 @@ group = property("mod.group") as String
 version = "${property("mod.version")}+${stonecutter.current.version}"
 base.archivesName = property("mod.id") as String
 val oneconfigVersion = property("deps.oneconfig") as String
+val polycomposeVersion = property("deps.polycompose") as String
 
 repositories {
     fun strictMaven(url: String, alias: String, vararg groups: String) = exclusiveContent {
@@ -118,6 +119,10 @@ val flkCoroutinesVersion: String = configurations.detachedConfiguration(
     .version
 
 configurations.all {
+    exclude(group = "org.jetbrains.skiko")
+    for (module in listOf("ui", "ui-desktop", "ui-skiko", "ui-skiko-desktop")) {
+        exclude(group = "org.jetbrains.compose.ui", module = module)
+    }
     resolutionStrategy.eachDependency {
         flkProvidedVersions["${requested.group}:${requested.name}"]?.let { useVersion(it) }
         if (requested.group == "net.kyori" && requested.name == "adventure-platform-fabric" && requested.version == "7.0.0-SNAPSHOT") {
@@ -152,12 +157,7 @@ dependencies {
     minecraft("com.mojang:minecraft:$mcVersion")
 
     if (isOrnithe) {
-        mappings(ploceus!!.layeredMappings {
-            mappings("net.ornithemc:feather-gen2:$mcVersion+build.${property("feather_build")}:v2") {
-                containsUnpick()
-            }
-            mappings(rootProject.file("mappings/feather-overrides.tiny"))
-        })
+        mappings(ploceus!!.featherMappings(property("feather_build") as String))
         modImplementation("net.ornithemc.osl-gen2:core:${property("deps.osl_core")}")
         modImplementation("net.ornithemc.osl-gen2:keybinds:${property("deps.osl_keybinds")}")
     } else {
@@ -165,7 +165,6 @@ dependencies {
     }
 
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
-    annotationProcessor("io.github.llamalad7:mixinextras-common:$mixinExtrasVersion")
 
     if (!isOrnithe) {
         modLocalRuntime("me.djtheredstoner:DevAuth-fabric:$devauthVersion")
@@ -175,6 +174,9 @@ dependencies {
     runtimeOnly("net.fabricmc:fabric-language-kotlin:$fabricLanguageKotlinVersion")
 
     modImplementation("org.polyfrost.oneconfig:$mcVersion-$loader:$oneconfigVersion") {
+        exclude(group = "net.fabricmc", module = "fabric-language-kotlin")
+    }
+    modImplementation("org.polyfrost:polycompose-$mcVersion-$loader:$polycomposeVersion") {
         exclude(group = "net.fabricmc", module = "fabric-language-kotlin")
     }
     for (module in listOf(
@@ -193,7 +195,15 @@ dependencies {
     compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:$flkCoroutinesVersion")
     for ((module, version) in flkProvidedVersions) {
         compileOnly("$module:$version")
+        testCompileOnly("$module:$version")
     }
+
+    testImplementation("org.junit.jupiter:junit-jupiter:$junitVersion")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 val modId = property("mod.id") as String
@@ -223,18 +233,25 @@ tasks.withType<ProcessResources>().configureEach {
     inputs.property("modVersion", modVersion)
     inputs.property("minorMcVersion", minecraftPredicate)
     inputs.property("oneconfigVersion", oneconfigVersion)
+    inputs.property("polycomposeVersion", polycomposeVersion)
+    val isOrnithe = isOrnithe
+    if (!isOrnithe) exclude("mixins.oneclient.json")
     filesMatching("fabric.mod.json") {
-        if (isOrnithe) filter { line ->
-            line.replace("\"java\": \">=21\"", "\"java\": \">=25\"")
+        filter { line ->
+            when {
+                isOrnithe -> line.takeUnless { "\"fabric-api\"" in it }?.replace("\"java\": \">=21\"", "\"java\": \">=25\"")
+                else -> line.takeUnless { "\"mixins\"" in it }
+            }
         }
         expand(
             mapOf(
                 "mod_id" to modId,
                 "mod_name" to modName,
                 "mod_version" to modVersion,
-                "mod_description" to "The OneClient main menu, without the rest of PolyPlus",
+                "mod_description" to "Keeps OneClient bundles installed and up to date. Changes apply on the next launch.",
                 "minor_mc_version" to minecraftPredicate,
                 "oneconfig_version" to oneconfigVersion,
+                "polycompose_version" to polycomposeVersion,
             ),
         )
     }

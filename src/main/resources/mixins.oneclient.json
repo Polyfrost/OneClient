@@ -5,14 +5,8 @@
   "injectors": {
     "defaultRequire": 1
   },
-  "overwrites": {
-    "conformVisibility": true,
-    "requireAnnotations": true
-  },
   "minVersion": "0.8",
   "client": [
-    "MixinGameRenderer",
-    "MixinGui",
     "MixinTitleScreen"
   ]
 }

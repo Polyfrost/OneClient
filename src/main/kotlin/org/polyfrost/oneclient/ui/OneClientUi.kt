@@ -1,0 +1,76 @@
+package org.polyfrost.oneclient.ui
+
+import net.fabricmc.api.ClientModInitializer
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.gui.screens.TitleScreen
+//? if fabric {
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
+import net.fabricmc.fabric.api.client.screen.v1.Screens
+import net.minecraft.client.gui.components.SpriteIconButton
+import net.minecraft.client.gui.components.Tooltip
+import net.minecraft.network.chat.Component
+import net.minecraft.resources.Identifier
+//?} else {
+/*import org.polyfrost.oneconfig.api.event.v1.eventHandler
+import org.polyfrost.oneconfig.api.event.v1.events.TickEvent
+*///?}
+
+object OneClientUi : ClientModInitializer {
+    private val POLYPLUS_MENUS = setOf(
+        "org.polyfrost.polyplus.client.gui.PolyPlusLobbyScreen",
+        "org.polyfrost.polyplus.client.gui.PolyPlusMainMenuScreen",
+    )
+    private val trigger = PromptTrigger()
+
+    //? if fabric {
+    private const val SIZE = 20
+    private const val MARGIN = 4
+    private val ICON: Identifier = Identifier.fromNamespaceAndPath("oneclient", "package")
+
+    override fun onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register { prompt() }
+        if (polyPlusDrawsEntries()) return
+        ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
+            if (screen !is TitleScreen) return@register
+            //? if >= 26.1 {
+            Screens.getWidgets(screen).add(button(screen))
+            //?} else {
+            /*Screens.getButtons(screen).add(button(screen))
+            *///?}
+        }
+    }
+    //?} else {
+    /*override fun onInitializeClient() {
+        eventHandler { _: TickEvent.End -> prompt() }.register()
+    }
+    *///?}
+
+    private fun prompt() {
+        val menu = currentScreen()?.takeIf { it is TitleScreen || it.javaClass.name in POLYPLUS_MENUS }
+        if (!trigger.due(menu, BundleState.current())) return
+        (runCatching { MenuPrompts().apply(menu) }.getOrNull() as? Screen)?.let(::openScreen)
+    }
+
+    private fun polyPlusDrawsEntries(): Boolean = FabricLoader.getInstance().getModContainer("polyplus")
+        .map { it.metadata.containsCustomValue("polyplus:menu_api") }
+        .orElse(false)
+
+    //? if fabric {
+    private fun button(screen: Screen): SpriteIconButton {
+        val count = BundlesBadge().asInt
+        val label = Component.translatable("oneclient.ui.menu.tooltip").let {
+            if (count > 0) it.copy().append(" ($count)") else it
+        }
+        return SpriteIconButton.builder(label, { openScreen(BundleManagerScreen(screen)) }, true)
+            .sprite(ICON, 16, 16)
+            .size(SIZE, SIZE)
+            .build()
+            .also {
+                it.setPosition(MARGIN, MARGIN)
+                it.setTooltip(Tooltip.create(label))
+            }
+    }
+    //?}
+}

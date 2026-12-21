@@ -1,31 +1,44 @@
 {
-    "schemaVersion": 1,
-    "id": "${mod_id}",
-    "version": "${mod_version}",
-    "name": "${mod_name}",
-    "icon": "icon.png",
-    "description": "${mod_description}",
-    "authors": [
-        "Polyfrost"
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "${mod_description}",
+  "authors": [
+    "Polyfrost"
+  ],
+  "environment": "client",
+  "entrypoints": {
+    "preLaunch": [
+      "org.polyfrost.oneclient.BundleUpdater"
     ],
-    "environment": "client",
-    "entrypoints": {
-        "client": [
-            "org.polyfrost.oneclient.OneClientEntrypoint"
-        ]
-    },
-    "mixins": [
-        "mixins.${mod_id}.json"
-    ],
-    "depends": {
-        "minecraft": "${minor_mc_version}",
-        "fabricloader": ">=0.16.0",
-        "java": ">=21",
-        "fabric-language-kotlin": ">=1.14.1",
-        "oneconfigv1": ">=${oneconfig_version}",
-        "polycompose": ">=1.0.0"
-    },
-    "breaks": {
-        "polyplus": "*"
-    }
+    "client": [
+      {
+        "adapter": "kotlin",
+        "value": "org.polyfrost.oneclient.ui.OneClientUi"
+      }
+    ]
+  },
+  "mixins": ["mixins.oneclient.json"],
+  "depends": {
+    "minecraft": "${minor_mc_version}",
+    "fabricloader": ">=0.16.0",
+    "fabric-api": "*",
+    "java": ">=21",
+    "fabric-language-kotlin": ">=1.14.1",
+    "oneconfigv1": ">=${oneconfig_version}",
+    "polycompose": ">=${polycompose_version}"
+  },
+  "custom": {
+    "polyplus:menu": [
+      {
+        "id": "oneclient:bundles",
+        "tooltip": "OneClient bundles",
+        "icon": "assets/oneclient/icon/package.svg",
+        "screen": "org.polyfrost.oneclient.ui.BundlesScreenFactory",
+        "badge": "org.polyfrost.oneclient.ui.BundlesBadge",
+        "prompt": "org.polyfrost.oneclient.ui.MenuPrompts"
+      }
+    ]
+  }
 }
