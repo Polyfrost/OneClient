@@ -7,10 +7,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.Version;
 import net.fabricmc.loader.api.VersionParsingException;
 import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
 import net.fabricmc.loader.api.metadata.ModDependency;
+import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.fabricmc.loader.api.metadata.version.VersionPredicate;
 import org.polyfrost.oneclient.Deleter.Pending;
 import org.polyfrost.oneclient.Planner.Bundle;
@@ -61,6 +63,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -120,6 +123,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     State state;
     Set<String> ownDependencies = Set.of();
     Version loaderVersion;
+    Set<String> environment = Set.of("minecraft", "java", "fabricloader");
     private List<Bundle> loaded = List.of();
     private final Map<String, Long> sizes = new HashMap<>();
     private Map<String, Info> projects = Map.of();
@@ -155,6 +159,9 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         init(loader.getGameDir(), loader.getConfigDir().resolve("bundleupdater.json"), mc, MODRINTH_API);
         loaderVersion = loader.getModContainer("fabricloader").orElseThrow().getMetadata().getVersion();
         Path mods = game.resolve("mods");
+        environment = loader.getAllMods().stream().filter(mod -> !fromMods(mod, mods))
+            .flatMap(mod -> Stream.concat(Stream.of(mod.getMetadata().getId()), mod.getMetadata().getProvides().stream()))
+            .collect(Collectors.toSet());
         locked = path -> WINDOWS && mods.equals(path.getParent()) && path.getFileName().toString().endsWith(".jar") && Files.exists(path);
         ownDependencies = loader.getModContainer("oneclient").orElseThrow().getMetadata().getDependencies().stream()
             .filter(d -> d.getKind() == ModDependency.Kind.DEPENDS)
@@ -165,6 +172,13 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         BundleServiceImpl service = new BundleServiceImpl(this);
         BundleService.INSTANCE.set(service);
         service.start();
+    }
+
+    private static boolean fromMods(ModContainer mod, Path mods) {
+        ModContainer root = mod;
+        while (root.getContainingMod().isPresent()) root = root.getContainingMod().get();
+        ModOrigin origin = root.getOrigin();
+        return origin.getKind() == ModOrigin.Kind.PATH && origin.getPaths().stream().anyMatch(path -> path.toAbsolutePath().normalize().startsWith(mods.toAbsolutePath().normalize()));
     }
 
     boolean load() {
@@ -482,12 +496,19 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         if (staged == null) return false;
         onDisk.forEach(install -> staged.put(install, game.resolve(install.target())));
         if (loaderTooOld(plan, staged)) return false;
+        Set<Object> lacking = lackingRequirements(plan, present, staged);
+        staged.keySet().removeIf(install -> {
+            if (!lacking.contains(install)) return false;
+            heldBack.add(staged.get(install));
+            return true;
+        });
 
         List<String> installed = new ArrayList<>();
         List<String> updated = new ArrayList<>();
         List<String> removed = new ArrayList<>();
 
         for (Rename rename : plan.renames()) {
+            if (lacking.contains(rename)) continue;
             try {
                 rename(rename.from(), rename.to());
             } catch (IOException e) {
@@ -567,6 +588,75 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         LOG.warn("Not applying the bundles: Fabric Loader is {}, mods need {}", loaderVersion, needs);
         notice(Kind.FAILED, updateLoader(needs) + " Your mods stay as they are until then.", List.of());
         return true;
+    }
+
+    private Set<Object> lackingRequirements(Plan plan, List<Install> present, Map<Install, Path> staged) throws IOException {
+        Map<Object, Path> arriving = new LinkedHashMap<>();
+        staged.forEach((install, jar) -> {
+            if (!install.disabled()) arriving.put(install, jar);
+        });
+        plan.renames().forEach(rename -> {
+            if (!rename.to().endsWith(DISABLED)) arriving.put(rename, content(rename.from()));
+        });
+        if (arriving.isEmpty()) return Set.of();
+        Set<String> leaving = new HashSet<>();
+        plan.removals().forEach(path -> {
+            if (!ownDependency(path)) leaving.add(path);
+        });
+        plan.renames().forEach(rename -> leaving.add(rename.from()));
+        present.forEach(install -> leaving.add(install.replaces()));
+        Set<Object> held = new LinkedHashSet<>();
+        Set<String> missing = new TreeSet<>();
+        for (boolean found = true; found; ) {
+            found = false;
+            Set<String> gone = new HashSet<>(leaving);
+            staged.keySet().forEach(install -> {
+                if (install.replaces() != null && !held.contains(install)) gone.add(install.replaces());
+            });
+            List<Path> coming = new ArrayList<>();
+            arriving.forEach((item, jar) -> {
+                if (!held.contains(item)) coming.add(jar);
+            });
+            Set<String> ids = activeIds(gone, coming);
+            for (Map.Entry<Object, Path> entry : arriving.entrySet()) {
+                if (held.contains(entry.getKey())) continue;
+                Set<String> unmet = unmet(entry.getValue(), ids);
+                if (unmet.isEmpty()) continue;
+                held.add(entry.getKey());
+                missing.addAll(unmet);
+                found = true;
+            }
+        }
+        if (!held.isEmpty()) {
+            String names = held.stream().map(item -> item instanceof Install install ? fileName(install.file().path()) : fileName(((Rename) item).to()))
+                .collect(Collectors.joining(", "));
+            LOG.warn("Not switching on {}: missing {}", names, missing);
+            notice(Kind.FAILED, "Not switching on " + names + ": it needs " + String.join(", ", missing)
+                + ", which is off or missing. Turn that mod back on to get it.", List.of());
+        }
+        return held;
+    }
+
+    private Set<String> activeIds(Set<String> leaving, Collection<Path> arriving) throws IOException {
+        Set<String> ids = new HashSet<>(environment);
+        for (String path : listMods()) {
+            if (!path.endsWith(".jar") || leaving.contains(path)) continue;
+            Mod mod = mod(content(path), true);
+            if (mod != null) ids.addAll(mod.ids());
+        }
+        for (Path jar : arriving) {
+            Mod mod = mod(jar, true);
+            if (mod != null) ids.addAll(mod.ids());
+        }
+        return ids;
+    }
+
+    private Set<String> unmet(Path jar, Set<String> ids) {
+        Mod mod = mod(jar, false);
+        if (mod == null) return Set.of();
+        Set<String> unmet = new TreeSet<>(mod.depends());
+        unmet.removeAll(ids);
+        return unmet;
     }
 
     private String updateLoader(Set<String> needs) {
@@ -754,7 +844,9 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         Map<String, Map<String, Choice>> choices = new TreeMap<>();
         state.choices.forEach((name, byKey) -> choices.put(name, new TreeMap<>(byKey)));
         if (key == null) taken.put(bundle, false);
-        else Planner.choose(choices, bundle, key, choice);
+        else if (bundle != null) Planner.choose(choices, bundle, key, choice);
+        else loaded.stream().filter(b -> b.files().stream().anyMatch(f -> f.key().equals(key)))
+            .forEach(b -> Planner.choose(choices, b.name(), key, choice));
         Map<String, Set<String>> typeOptOuts = new TreeMap<>();
         state.typeOptOuts.forEach((name, types) -> typeOptOuts.put(name, new TreeSet<>(types)));
         Set<String> keep = state.files.values().stream().map(Tracked::bundle).collect(Collectors.toSet());
@@ -1068,28 +1160,40 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         List<String> failed = new ArrayList<>();
         List<UserUpdate> left = new ArrayList<>();
         List<String> installed = new ArrayList<>();
-        Set<String> settled = settledProjects(hashes);
+        Set<String> settled = settledProjects();
         Set<String> loaderNeeds = new TreeSet<>();
+        List<String> lacking = new ArrayList<>();
+        Set<String> missing = new TreeSet<>();
         for (UserUpdate update : state.userUpdates) {
             if (!hashes.contains(update.hash())) {
                 left.add(update);
                 continue;
             }
             if (!stillPresent(update)) continue;
+            Set<String> settledBefore = settled == null ? Set.of() : Set.copyOf(settled);
             try {
                 Staged staged = userMods.download(update, dir.resolve(Deleter.STAGING));
                 String to = "mods/" + staged.fileName();
                 resolve(to);
-                List<String> unmet = unmetLoader(staged.file());
-                if (!unmet.isEmpty()) {
-                    loaderNeeds.addAll(unmet);
-                    left.add(update);
-                    continue;
+                if (!to.endsWith(DISABLED)) {
+                    requireLoader(staged.file());
+                    if (settled != null) installDependencies(staged, settled, installed, 1);
+                    Set<String> unmet = unmet(staged.file(), activeIds(Set.of(update.path()), List.of(staged.file())));
+                    if (!unmet.isEmpty()) {
+                        if (settled != null) settled.retainAll(settledBefore);
+                        missing.addAll(unmet);
+                        lacking.add(fileName(update.path()));
+                        left.add(update);
+                        continue;
+                    }
                 }
-                if (settled != null) installDependencies(staged, settled, installed, 1);
                 swap(update.path(), stage(staged.file()), to);
                 updated.add(to);
                 changes++;
+            } catch (LoaderTooOld e) {
+                if (settled != null) settled.retainAll(settledBefore);
+                loaderNeeds.addAll(e.needs);
+                left.add(update);
             } catch (IOException | InterruptedException e) {
                 LOG.warn("Could not update {}", update.path(), e);
                 failed.add(update.path());
@@ -1102,12 +1206,14 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         if (!updated.isEmpty()) notice(Kind.UPDATED, null, updated);
         if (!failed.isEmpty()) notice(Kind.FAILED, "Could not update every mod", failed);
         if (!loaderNeeds.isEmpty()) notice(Kind.FAILED, updateLoader(loaderNeeds), List.of());
+        if (!lacking.isEmpty()) notice(Kind.FAILED, "Not updating " + String.join(", ", lacking) + ": it needs "
+            + String.join(", ", missing) + ", which is off or missing. Turn that mod back on to get it.", List.of());
         commit();
         finishAfterExit();
         noticeRestart();
     }
 
-    private Set<String> settledProjects(List<String> updating) {
+    private Set<String> settledProjects() {
         try {
             Map<String, String> mods = scanMods();
             JsonObject versions = modrinthVersions(new HashSet<>(mods.values()));
@@ -1115,7 +1221,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             mods.forEach((path, sha1) -> {
                 if (!(versions.get(sha1) instanceof JsonObject version)) return;
                 settled.add(string(version, "project_id"));
-                if (path.endsWith(".jar") || updating.contains(sha1)) {
+                if (path.endsWith(".jar")) {
                     UserModUpdater.required(version).forEach(d -> settled.add(d.project()));
                 }
             });
@@ -1127,13 +1233,33 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
     }
 
-    private void installDependencies(Staged mod, Set<String> settled, List<String> installed, int depth) throws InterruptedException {
+    private static final class LoaderTooOld extends Exception {
+        final List<String> needs;
+
+        LoaderTooOld(List<String> needs) {
+            super(null, null, false, false);
+            this.needs = needs;
+        }
+    }
+
+    private void requireLoader(Path jar) throws LoaderTooOld {
+        List<String> needs = unmetLoader(jar);
+        if (!needs.isEmpty()) throw new LoaderTooOld(needs);
+    }
+
+    private void installDependencies(Staged mod, Set<String> settled, List<String> installed, int depth) throws InterruptedException, LoaderTooOld {
         for (Dependency dependency : mod.required()) {
             if (settled.contains(dependency.project())) continue;
             try {
                 Staged staged = userMods.download(dependency, mcVersion, dir.resolve(Deleter.STAGING));
                 if (!settled.add(staged.project()) || bundleHas(staged.project()) || hasMod(staged.file())) continue;
+                requireLoader(staged.file());
                 if (depth < DEPENDENCY_DEPTH) installDependencies(staged, settled, installed, depth + 1);
+                Set<String> unmet = unmet(staged.file(), activeIds(Set.of(), List.of(staged.file())));
+                if (!unmet.isEmpty()) {
+                    LOG.warn("Not installing dependency {}: missing {}", staged.fileName(), unmet);
+                    continue;
+                }
                 String to = "mods/" + staged.fileName();
                 swap(null, stage(staged.file()), to);
                 installed.add(to);

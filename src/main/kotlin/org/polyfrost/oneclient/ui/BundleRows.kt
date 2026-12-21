@@ -62,9 +62,9 @@ internal fun ColumnScope.BundleList(bundles: List<BundleView>, picked: (BundleVi
 }
 
 @Composable
-internal fun ColumnScope.BundleMods(bundle: BundleView, on: (FileView) -> Boolean, onToggle: (FileView) -> Unit) {
+internal fun ColumnScope.BundleMods(bundle: BundleView, on: (FileView) -> Boolean, enabled: Boolean = true, onToggle: (FileView) -> Unit) {
     PageList {
-        items(bundle.defaultMods(), { it.key() }) { file -> ModRow(file, on(file), { onToggle(file) }) }
+        items(bundle.defaultMods(), { it.key() }) { file -> ModRow(file, on(file), { onToggle(file) }, enabled) }
     }
 }
 

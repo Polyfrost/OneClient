@@ -19,8 +19,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -124,7 +124,7 @@ internal fun Window(
         val shadow = Shadow(50.dp, theme.shadowColor, 4.dp, DpOffset(0.dp, 13.dp), 0.42f)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.graphicsLayer { this.alpha = fade.value }.requiredSize(WindowWidth, WindowHeight)
+                Modifier.padding(16.dp).sizeIn(maxWidth = WindowWidth, maxHeight = WindowHeight).fillMaxSize().graphicsLayer { this.alpha = fade.value }
                     .then(if (theme.shadowEnabled) Modifier.dropShadow(shape, shadow) else Modifier)
                     .polyGlassSurface(shape).clip(shape)
                     .drawBehind { if (theme.style == ThemeStyle.Flat) cornerGlows(accent) }

@@ -1132,6 +1132,62 @@ class BundleRunTest {
     }
 
     @Test
+    void aModIsHeldBackWhileTheModItNeedsIsSwitchedOff() throws Exception {
+        byte[] sodium = jar("sodium", "1"), addon = jar("addon", "1", depends("sodium"));
+        publish("one.mrpack", new Shipped("mods/sodium.jar", "sodium", sodium, true, "SODIUM", true),
+            new Shipped("mods/addon.jar", "addon", addon, true, "ADDON", true), mod("a", jar("a", "1")));
+        BundleUpdater updater = updater();
+        updater.choose(BUNDLE, "m:modrinth:SODIUM", Choice.DISABLED);
+        updater.run(true);
+        assertEquals(Set.of("a.jar"), contents().keySet());
+        assertTrue(updater.drainNotices().stream().anyMatch(n -> n.kind() == Kind.FAILED && n.message().contains("addon")));
+
+        updater.choose(BUNDLE, "m:modrinth:SODIUM", Choice.ENABLED);
+        updater.run(false);
+        assertEquals(Set.of("a.jar", "addon.jar", "sodium.jar"), contents().keySet());
+    }
+
+    @Test
+    void aModNeedingAHeldBackModIsHeldBackToo() throws Exception {
+        byte[] lib = jar("lib", "1"), mid = jar("mid", "1", depends("lib")), top = jar("top", "1", depends("mid"));
+        publish("one.mrpack", new Shipped("mods/lib.jar", "lib", lib, true, "LIB", true),
+            new Shipped("mods/mid.jar", "mid", mid, true, "MID", true),
+            new Shipped("mods/top.jar", "top", top, true, "TOP", true), mod("a", jar("a", "1")));
+        BundleUpdater updater = updater();
+        updater.choose(BUNDLE, "m:modrinth:LIB", Choice.DISABLED);
+        updater.run(true);
+        assertEquals(Set.of("a.jar"), contents().keySet());
+    }
+
+    @Test
+    void aBundleEmptiedByHandDoesNotTakeOnNewMods() throws Exception {
+        publish("one.mrpack", mod("a", jar("a", "1")));
+        run(true);
+        Files.delete(mods("a.jar"));
+        run(false);
+        publish("two.mrpack", mod("a", jar("a", "1")), mod("b", jar("b", "1")));
+        etag = "\"v2\"";
+        run(true);
+        run(false);
+        assertEquals(Set.of(), contents().keySet());
+    }
+
+    @Test
+    void aUserUpdateSharingALibraryWithABlockedOneStillWaits() throws Exception {
+        byte[] mine = serveUpdateNeeding("LIB");
+        byte[] other = jar("other", "1"), otherNext = jar("other", "2");
+        Files.write(mods("other.jar"), other);
+        BundleUpdater updater = onLoader("0.19.5");
+        updater.run(true);
+        updater.state.userUpdates = List.of(updater.state.userUpdates.get(0),
+            new UserUpdate(sha1(other), "mods/other.jar", "modrinth", "O", "Other", "1", "2", "o2"));
+        routes.put("/v2/version/o2", version("O", otherNext, "2025-06-01T00:00:00Z", needs("LIB")).getBytes(StandardCharsets.UTF_8));
+        serveProject("LIB", version("LIB", jar("lib", "1", loader("\">=0.20.1\"")), "2025-01-01T00:00:00Z", needs()));
+        updater.applyUserUpdates(List.of(sha1(mine), sha1(other)));
+        assertEquals(Set.of("a.jar", "mine.jar", "other.jar"), contents().keySet());
+    }
+
+    @Test
     void theSnapshotCarriesTheCatalogsDisplayFields() throws Exception {
         publish("one.mrpack", mod("a", jar("a", "1")));
         Snapshot snapshot = run(true).snapshot(false);
@@ -1153,7 +1209,7 @@ class BundleRunTest {
         publish("one.mrpack",
             mod("lib", jar("lib", "1", ",\"provides\":[\"lib-alias\"]", jar("inner", "1", "", jar("deepest", "1")))),
             mod("direct", jar("direct", "1", ",\"name\":\"Direct Mod\"" + depends("lib", "minecraft"))),
-            mod("alone", jar("alone", "1", depends("minecraft", "missing"))));
+            mod("alone", jar("alone", "1", depends("minecraft"))));
         Files.createDirectories(game.resolve("mods"));
         Files.write(mods("transitive.jar"), jar("transitive", "1", depends("direct")));
         Files.write(mods("alias.jar"), jar("alias", "1", depends("lib-alias")));
@@ -1188,6 +1244,7 @@ class BundleRunTest {
         updater.state.choices.put("Other Bundle", new TreeMap<>(Map.of("e:ext:lib", Choice.ENABLED)));
 
         assertEquals(new Leaving(0, List.of()), updater.leaving(BUNDLE, "e:ext:lib", Choice.DISABLED), "the other bundle keeps it on");
+        assertEquals(List.of("mods/mine.jar"), paths(updater.leaving(null, "e:ext:lib", Choice.DISABLED)), "unless it goes off everywhere");
         Leaving leaving = updater.leaving(BUNDLE, "e:ext:lib", Choice.REMOVED);
         assertEquals(1, leaving.mods());
         assertEquals(List.of("mods/mine.jar"), paths(leaving));
@@ -1285,6 +1342,28 @@ class BundleRunTest {
         assertTrue(updater.drainNotices().stream().anyMatch(n -> n.kind() == Kind.FAILED && n.message().contains(">=0.20")));
     }
 
+    @Test
+    void aUserUpdateWaitsWhileTheModItNeedsIsSwitchedOff() throws Exception {
+        byte[] mine = userJar();
+        serveUserUpdate(mine, jar("mine", "2", depends("a")));
+        BundleUpdater updater = run(true);
+        updater.choose(BUNDLE, "e:ext:a", Choice.DISABLED);
+        updater.run(false);
+        updater.applyUserUpdates(List.of(sha1(mine)));
+        assertArrayEquals(mine, Files.readAllBytes(mods("mine.jar")));
+        assertTrue(updater.drainNotices().stream().anyMatch(n -> n.kind() == Kind.FAILED && n.message().contains("needs a")));
+    }
+
+    @Test
+    void aUserUpdateShippingTheModItNeedsGoesIn() throws Exception {
+        byte[] mine = userJar();
+        byte[] newer = serveUserUpdate(mine, jar("mine", "2", depends("mine-base"), jar("mine-base", "2")));
+        BundleUpdater updater = run(true);
+        updater.applyUserUpdates(List.of(sha1(mine)));
+        assertEquals(0, updater.state.userUpdates.size());
+        assertArrayEquals(newer, Files.readAllBytes(mods("mine-2.jar")));
+    }
+
     private BundleUpdater onLoader(String version) throws Exception {
         BundleUpdater updater = updater();
         updater.loaderVersion = Version.parse(version);
@@ -1363,7 +1442,7 @@ class BundleRunTest {
 
         updater.choose(other, "e:ext:dep", Choice.ENABLED);
         updater.run(false);
-        assertEquals(Set.of("lib.jar.disabled", "dep.jar"), contents().keySet());
+        assertEquals(Set.of("lib.jar.disabled", "dep.jar.disabled"), contents().keySet(), "dep waits while the mod it needs is off");
         updater.choose(other, "e:ext:lib", Choice.ENABLED);
         updater.run(false);
         assertEquals(Set.of("lib.jar", "dep.jar"), contents().keySet());
@@ -1512,6 +1591,18 @@ class BundleRunTest {
         assertEquals(Set.of("mods/a.jar"), updater.state.files.keySet(), "they are the user's, not a bundle's");
         assertEquals(List.of(List.of("mods/deep.jar", "mods/lib.jar")),
             updater.drainNotices().stream().filter(n -> n.kind() == Kind.INSTALLED).map(Notice::files).toList());
+    }
+
+    @Test
+    void aUserUpdateWaitsWhenADependencyNeedsANewerLoader() throws Exception {
+        byte[] mine = serveUpdateNeeding("LIB");
+        serveProject("LIB", version("LIB", jar("lib", "1", loader("\">=0.20.1\"")), "2025-01-01T00:00:00Z", needs()));
+        BundleUpdater updater = onLoader("0.19.5");
+        updater.run(true);
+        updater.applyUserUpdates(List.of(sha1(mine)));
+        assertEquals(Set.of("a.jar", "mine.jar"), contents().keySet());
+        assertEquals(1, updater.state.userUpdates.size());
+        assertTrue(updater.drainNotices().stream().anyMatch(n -> n.kind() == Kind.FAILED && n.message().contains(">=0.20.1")));
     }
 
     @Test

@@ -222,7 +222,7 @@ internal class OnboardingScreen(parent: Screen?) : OneConfigComposeScreen(previo
         ) {
             when {
                 extrasStep -> Extras(extras.distinctBy { it.key() }, ticked)
-                edited != null -> BundleMods(edited, isOn) { file -> toggle(file, isOn(file), edits) { asking = it } }
+                edited != null -> BundleMods(edited, isOn, picked[edited.name()] == true) { file -> toggle(file, isOn(file), edits) { asking = it } }
                 else -> BundleList(bundles, { picked[it.name()] == true }, { picked[it.name()] = picked[it.name()] != true }) { editing = it }
             }
         }

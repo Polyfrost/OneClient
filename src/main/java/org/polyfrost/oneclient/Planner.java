@@ -112,7 +112,9 @@ final class Planner {
         Set<String> missing,
         Map<String, Set<String>> typeOptOuts
     ) {
-        Choices view = new Choices(loaded, taken, choices, tracked, typeOptOuts);
+        Map<String, Map<String, Choice>> planned = new TreeMap<>();
+        choices.forEach((bundle, byKey) -> planned.put(bundle, new TreeMap<>(byKey)));
+        Choices view = new Choices(loaded, taken, planned, tracked, typeOptOuts);
         List<Install> installs = new ArrayList<>();
         List<String> removals = new ArrayList<>();
         List<Rename> renames = new ArrayList<>();
@@ -140,7 +142,10 @@ final class Planner {
                 if (!want.equals(path)) renames.add(new Rename(path, want));
             }
         }
-        userRemoved.forEach(ref -> handled.add(ref.key()));
+        userRemoved.forEach(ref -> {
+            handled.add(ref.key());
+            choose(planned, ref.bundle(), ref.key(), Choice.DISABLED);
+        });
 
         for (Bundle bundle : loaded) {
             Set<String> optedOut = view.taken(bundle) ? view.remember(bundle, typeOptOuts) : Set.of();
@@ -357,7 +362,7 @@ final class Planner {
             for (BundleFile file : bundle.files()) {
                 if (file.hidden() || shared.contains(file.key())) continue;
                 Choice choice = effective(bundle.name(), file.key());
-                if (choice == null && !trackedKeys.contains(file.key())) continue;
+                if ((choice == null || choice == Choice.DISABLED) && !trackedKeys.contains(file.key())) continue;
                 allOff.merge(file.type(), choice == Choice.DISABLED || choice == Choice.REMOVED, Boolean::logicalAnd);
             }
             return allOff;

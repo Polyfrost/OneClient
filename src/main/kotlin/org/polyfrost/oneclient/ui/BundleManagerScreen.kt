@@ -113,7 +113,7 @@ internal class BundleManagerScreen(parent: Screen?) : OneConfigComposeScreen(pre
                 tab == ManagerTab.MODS -> Mods(service, entries, query, { query = it }, ask)
                 bundle != null -> {
                     val byKey = entries.associateBy { it.file.key() }
-                    BundleMods(bundle, { byKey[it.key()]?.on == true }) { file -> byKey[file.key()]?.let { toggle(service, it, ask) } }
+                    BundleMods(bundle, { byKey[it.key()]?.on == true }, bundle.enabled()) { file -> byKey[file.key()]?.let { toggle(service, it, ask) } }
                 }
                 else -> BundleList(bundles, { it.enabled() }, { picked ->
                     if (picked.enabled()) turnOff(service, picked.name(), null, Choice.DISABLED, picked.title(), ask) { service.setBundleEnabled(picked.name(), false, it) }
@@ -175,7 +175,7 @@ internal fun DependentsDialog(off: TurnOff, close: () -> Unit) {
     }
 }
 
-internal fun turnOff(service: BundleService, bundle: String, key: String?, choice: Choice, name: String, ask: (TurnOff) -> Unit, apply: (List<String>) -> Unit) {
+internal fun turnOff(service: BundleService, bundle: String?, key: String?, choice: Choice, name: String, ask: (TurnOff) -> Unit, apply: (List<String>) -> Unit) {
     service.leaving(bundle, key, choice).whenComplete { leaving, error ->
         onMainThread {
             when {
@@ -189,23 +189,23 @@ internal fun turnOff(service: BundleService, bundle: String, key: String?, choic
 
 private fun turnOffEverywhere(service: BundleService, copies: List<FileView>, ask: (TurnOff) -> Unit) {
     val file = copies.firstOrNull() ?: return
-    turnOff(service, file.bundle(), file.key(), Choice.DISABLED, file.displayName(), ask) {
-        service.setFileChoice(file.bundle(), file.key(), Choice.DISABLED, it)
-        turnOffEverywhere(service, copies.drop(1), ask)
+    val bundle = if (copies.size == 1) file.bundle() else null
+    turnOff(service, bundle, file.key(), Choice.DISABLED, file.displayName(), ask) { alsoDisable ->
+        copies.forEachIndexed { i, copy -> service.setFileChoice(copy.bundle(), copy.key(), Choice.DISABLED, if (i == 0) alsoDisable else emptyList()) }
     }
 }
 
 private class ModEntry(val copies: List<FileView>, val categories: Set<String>, val taken: Boolean) {
     val file = copies.first()
     val removed = file.choice() == Choice.REMOVED
-    val on = taken && copies.all { it.choice() == Choice.ENABLED }
+    val on = taken && copies.any { it.choice() == Choice.ENABLED }
 }
 
 private fun modEntries(bundles: List<BundleView>): List<ModEntry> =
     bundles.flatMap { bundle -> bundle.files().filter { !it.hidden() }.map { bundle to it } }
         .groupBy { (_, file) -> file.key() }.values
         .map { all ->
-            val live = all.filter { (bundle, _) -> bundle.enabled() }
+            val live = all.filter { (bundle, file) -> bundle.enabled() || file.installed() && file.choice() == Choice.ENABLED }
             val files = live.ifEmpty { all }.map { (_, file) -> file }
             ModEntry(files, all.mapNotNull { (bundle, _) -> bundle.category()?.takeIf(String::isNotBlank) }.toSet(), live.isNotEmpty())
         }.sortedBy { it.file.displayName().lowercase() }
@@ -283,8 +283,8 @@ private fun ManagedMod(service: BundleService, entry: ModEntry, ask: (TurnOff) -
         file.optional() -> tr("oneclient.ui.file.optional") to BadgeTone.Neutral
         else -> null
     }
-    ModRow(file, entry.on, { if (entry.removed) restore() else toggle(service, entry, ask) }, entry.taken, badge?.let { { Badge(it.first, tone = it.second) } }) {
-        if (!entry.taken) return@ModRow
+    ModRow(file, entry.on, { if (entry.removed) restore() else toggle(service, entry, ask) }, entry.taken || entry.removed, badge?.let { { Badge(it.first, tone = it.second) } }) {
+        if (!entry.taken && !entry.removed) return@ModRow
         val action = if (entry.removed) MenuAction(tr("oneclient.ui.file.restore"), { restore() }, "undo")
         else MenuAction(tr("oneclient.ui.file.delete"), {
             turnOff(service, file.bundle(), file.key(), Choice.REMOVED, file.displayName(), ask) { service.setFileChoice(file.bundle(), file.key(), Choice.REMOVED, it) }

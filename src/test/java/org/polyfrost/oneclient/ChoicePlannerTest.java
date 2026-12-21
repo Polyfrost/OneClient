@@ -253,6 +253,13 @@ class ChoicePlannerTest {
     }
 
     @Test
+    void switchingOneModOffBeforeAnythingIsInstalledKeepsTheRest() {
+        Setup setup = new Setup(bundle(BUNDLE, sodium(true), NEWCOMER_FILE)).choose(BUNDLE, SODIUM, Choice.DISABLED);
+        assertEquals(List.of(NEWCOMER), setup.added());
+        assertEquals(Map.of(), setup.typeOptOuts);
+    }
+
+    @Test
     void anUnrelatedCatalogBundleSharingAModDoesNotUndoTheOptOut() {
         Setup setup = new Setup(bundle(BUNDLE, sodium(true), NEWCOMER_FILE, LOOKS_FILE), bundle("Unrelated Bundle", sodium(true)))
             .trackDisabledSodium()

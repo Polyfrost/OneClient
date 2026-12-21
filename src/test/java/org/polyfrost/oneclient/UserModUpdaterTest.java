@@ -95,6 +95,18 @@ class UserModUpdaterTest {
     }
 
     @Test
+    void offersAnIdenticalBackupOnlyOnceForTheActiveJar() {
+        serve(version("v1", "1.0", "2026-01-01T00:00:00Z", "aaaa", "", "s1.jar"),
+            version("v2", "2.0", "2026-02-01T00:00:00Z", "bbbb", "", "s2.jar"));
+        List<Jar> jars = List.of(new Jar("mods/sodium.jar.disabled", "aaaa"), SODIUM);
+
+        List<UserUpdate> updates = new UserModUpdater(base).check(jars, "1.21.1", Map.of(), List.of(), BUDGET).updates();
+
+        assertEquals(1, updates.size());
+        assertEquals("mods/sodium.jar", updates.get(0).path());
+    }
+
+    @Test
     void doesNotOfferTheSameOrAnOlderVersion() {
         String installed = version("v1", "1.0", "2026-02-01T00:00:00Z", "aaaa", "", "s1.jar");
         serve(installed, installed);

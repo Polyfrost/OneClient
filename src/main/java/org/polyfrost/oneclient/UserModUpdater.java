@@ -83,7 +83,10 @@ public final class UserModUpdater {
             JsonObject installedByHash = await(installedCall, deadline).getAsJsonObject();
 
             List<Offer> offers = new ArrayList<>();
-            for (Jar jar : jars) {
+            Set<String> offered = new HashSet<>();
+            List<Jar> ordered = jars.stream().sorted(Comparator.comparing((Jar j) -> j.path().endsWith(DISABLED))).toList();
+            for (Jar jar : ordered) {
+                if (!offered.add(jar.sha1())) continue;
                 JsonObject installed = object(installedByHash, jar.sha1());
                 JsonObject latest = object(latestByHash, jar.sha1());
                 if (installed == null || latest == null) continue;
