@@ -47,6 +47,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -155,6 +156,11 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     @Override
     public void onPreLaunch() {
         FabricLoader loader = FabricLoader.getInstance();
+        Path modsFolder = Path.of(System.getProperty("fabric.modsFolder", loader.getGameDir().resolve("mods").toString()));
+        if (launcherManagesBundles(System.getProperty("oneclient.bundles"), System.getProperty("oneclient.discordDetect") != null, modsFolder)) {
+            LOG.info("OneLauncher manages the bundles for this instance; not updating them here");
+            return;
+        }
         String mc = loader.getModContainer("minecraft").orElseThrow().getMetadata().getVersion().getFriendlyString();
         init(loader.getGameDir(), loader.getConfigDir().resolve("bundleupdater.json"), mc, MODRINTH_API);
         loaderVersion = loader.getModContainer("fabricloader").orElseThrow().getMetadata().getVersion();
@@ -172,6 +178,22 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         BundleServiceImpl service = new BundleServiceImpl(this);
         BundleService.INSTANCE.set(service);
         service.start();
+    }
+
+    static boolean launcherManagesBundles(String flag, boolean oneLauncher, Path modsFolder) {
+        if (flag != null) return flag.equals("launcher");
+        if (!oneLauncher) return false;
+        Path parent = modsFolder.toAbsolutePath().getParent();
+        Path file = parent == null ? null : parent.resolve(".instance.json");
+        if (file == null || !Files.isRegularFile(file)) return false;
+        try (Reader reader = Files.newBufferedReader(file)) {
+            JsonObject instance = JsonParser.parseReader(reader).getAsJsonObject();
+            String kind = instance.has("kind") ? instance.get("kind").getAsString() : "one_client";
+            return kind.equals("one_client") || instance.has("takes_bundles") && instance.get("takes_bundles").getAsBoolean();
+        } catch (Exception e) {
+            LOG.warn("Could not read {}", file, e);
+            return false;
+        }
     }
 
     private static boolean fromMods(ModContainer mod, Path mods) {

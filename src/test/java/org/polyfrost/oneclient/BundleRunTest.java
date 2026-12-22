@@ -1364,6 +1364,24 @@ class BundleRunTest {
         assertArrayEquals(newer, Files.readAllBytes(mods("mine-2.jar")));
     }
 
+    @Test
+    void oneLauncherBundleInstancesAreLeftToTheLauncher() throws Exception {
+        Path mods = game.resolve("mods");
+        assertTrue(BundleUpdater.launcherManagesBundles("launcher", false, mods));
+        assertFalse(BundleUpdater.launcherManagesBundles("", true, mods));
+        assertFalse(BundleUpdater.launcherManagesBundles(null, true, mods), "no instance file");
+
+        Files.createDirectories(game);
+        Files.writeString(game.resolve(".instance.json"), "{\"name\":\"Pack\",\"kind\":\"modded\"}");
+        assertFalse(BundleUpdater.launcherManagesBundles(null, true, mods));
+        Files.writeString(game.resolve(".instance.json"), "{\"kind\":\"modded\",\"takes_bundles\":true}");
+        assertTrue(BundleUpdater.launcherManagesBundles(null, true, mods));
+        Files.writeString(game.resolve(".instance.json"), "{\"name\":\"OneClient 1.21.11\"}");
+        assertTrue(BundleUpdater.launcherManagesBundles(null, true, mods));
+        assertFalse(BundleUpdater.launcherManagesBundles(null, false, mods), "a copied instance in another launcher");
+        assertFalse(BundleUpdater.launcherManagesBundles("", true, mods), "a launcher that sends the flag decides");
+    }
+
     private BundleUpdater onLoader(String version) throws Exception {
         BundleUpdater updater = updater();
         updater.loaderVersion = Version.parse(version);

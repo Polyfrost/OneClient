@@ -30,6 +30,7 @@ object OneClientUi : ClientModInitializer {
     private val ICON: Identifier = Identifier.fromNamespaceAndPath("oneclient", "package")
 
     override fun onInitializeClient() {
+        if (BundleState.service() == null) return
         ClientTickEvents.END_CLIENT_TICK.register { prompt() }
         if (polyPlusDrawsEntries()) return
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
@@ -43,6 +44,7 @@ object OneClientUi : ClientModInitializer {
     }
     //?} else {
     /*override fun onInitializeClient() {
+        if (BundleState.service() == null) return
         eventHandler { _: TickEvent.End -> prompt() }.register()
     }
     *///?}
