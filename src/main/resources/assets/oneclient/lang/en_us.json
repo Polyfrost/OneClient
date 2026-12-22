@@ -8,7 +8,7 @@
   "oneclient.ui.later": "Ask me later",
   "oneclient.ui.next": "Next",
   "oneclient.ui.unavailable.title": "Bundles are not available",
-  "oneclient.ui.unavailable.text": "The OneClient updater is turned off or still starting.",
+  "oneclient.ui.unavailable.text": "The OneClient updater is turned off or still starting. In OneLauncher, manage bundles from the launcher.",
   "oneclient.ui.manager.title": "OneClient bundles",
   "oneclient.ui.manager.check_now": "Check now",
   "oneclient.ui.manager.check_failed": "Could not check for updates: %s",

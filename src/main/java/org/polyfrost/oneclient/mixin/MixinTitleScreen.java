@@ -4,6 +4,7 @@ package org.polyfrost.oneclient.mixin;
 /*import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.menu.TitleScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import org.polyfrost.oneclient.api.BundleService;
 import org.polyfrost.oneclient.ui.BundlesButton;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -14,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class MixinTitleScreen extends Screen {
     @Inject(method = "init", at = @At("TAIL"))
     private void oneclient$addBundlesButton(CallbackInfo ci) {
+        if (BundleService.get() == null) return;
         buttons.add(new BundlesButton());
     }
 

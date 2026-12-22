@@ -157,7 +157,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     public void onPreLaunch() {
         FabricLoader loader = FabricLoader.getInstance();
         Path modsFolder = Path.of(System.getProperty("fabric.modsFolder", loader.getGameDir().resolve("mods").toString()));
-        if (launcherManagesBundles(System.getProperty("oneclient.bundles"), modsFolder)) {
+        if (launcherManagesBundles(System.getProperty("oneclient.bundles"), System.getProperty("oneclient.discordDetect") != null, modsFolder)) {
             LOG.info("OneLauncher manages the bundles for this instance; not updating them here");
             return;
         }
@@ -180,8 +180,9 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         service.start();
     }
 
-    static boolean launcherManagesBundles(String flag, Path modsFolder) {
+    static boolean launcherManagesBundles(String flag, boolean oneLauncher, Path modsFolder) {
         if (flag != null) return flag.equals("launcher");
+        if (!oneLauncher) return false;
         Path parent = modsFolder.toAbsolutePath().getParent();
         Path file = parent == null ? null : parent.resolve(".instance.json");
         if (file == null || !Files.isRegularFile(file)) return false;
