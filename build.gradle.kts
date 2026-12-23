@@ -298,7 +298,9 @@ publishMods {
             minecraftVersions.addAll(minecraftVersion)
 
             requires("oneconfig")
+            requires("polycompose")
             requires("fabric-language-kotlin")
+            if (!isOrnithe) requires("fabric-api")
         }
     }
 }
