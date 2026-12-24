@@ -7,6 +7,10 @@
   "authors": [
     "Polyfrost"
   ],
+  "contact": {
+    "sources": "https://github.com/Polyfrost/OneClient",
+    "issues": "https://github.com/Polyfrost/OneClient/issues"
+  },
   "environment": "client",
   "entrypoints": {
     "preLaunch": [
@@ -30,6 +34,11 @@
     "polycompose": ">=${polycompose_version}"
   },
   "custom": {
+    "modmenu": {
+      "links": {
+        "modmenu.discord": "https://discord.gg/polyfrost"
+      }
+    },
     "polyplus:menu": [
       {
         "id": "oneclient:bundles",
