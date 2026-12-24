@@ -18,5 +18,5 @@ Changes load on the next restart. On Windows, old jars the game has open are rep
 
 ## Support
 
-- Report bugs and ask questions on the [Polyfrost Discord](https://polyfrost.org/discord).
+- Report bugs and ask questions on the [Polyfrost Discord](https://discord.gg/polyfrost).
 - Check [Polyfrost Status](https://status.polyfrost.org/) if a Polyfrost service is down.
