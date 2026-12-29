@@ -32,7 +32,7 @@ final class BundleServiceImpl implements BundleService {
 
     BundleServiceImpl(BundleUpdater updater) {
         this.updater = updater;
-        snapshot = updater.snapshot(false);
+        snapshot = updater.snapshot(true);
     }
 
     CompletableFuture<Void> start() {

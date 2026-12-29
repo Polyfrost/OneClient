@@ -2014,8 +2014,9 @@ class BundleRunTest {
         assertEquals(List.of("2"), updater.snapshot(false).userUpdates().stream().map(UserUpdate::toVersion).toList());
 
         Files.write(mods("mine.jar"), jar("mine", "1-changed"));
-        updater = updater();
-        updater.dropChangedUpdates();
-        assertEquals(List.of(), updater.snapshot(false).userUpdates(), "a jar that changed drops its update");
+        BundleServiceImpl service = new BundleServiceImpl(updater());
+        assertTrue(service.snapshot().busy(), "nothing is offered before the updates are checked");
+        service.start().join();
+        assertEquals(List.of(), service.snapshot().userUpdates(), "a jar that changed drops its update");
     }
 }
