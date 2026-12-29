@@ -312,14 +312,13 @@ private object IconCache {
 
     fun load(url: String): ImageBitmap? {
         peek(url)?.let { return it }
-        if (url in failed) return null
+        if (url in failed && !cache.containsKey(url)) return null
         val bitmap = runCatching {
             val request = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "Polyfrost/oneclient").timeout(Duration.ofSeconds(15)).build()
             val response = Http.client().send(request, HttpResponse.BodyHandlers.ofByteArray())
             if (response.statusCode() != 200) null else PolyBitmap.decode(response.body())?.asComposeImageBitmap()
         }.getOrNull()
-        if (bitmap != null) cache[url] = SoftReference(bitmap)
-        else if (!cache.containsKey(url)) failed += url
+        if (bitmap == null) failed += url else cache[url] = SoftReference(bitmap)
         return bitmap
     }
 }
