@@ -16,6 +16,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.polyfrost.oneclient.Deleter.Pending;
 import org.polyfrost.oneclient.Planner.Tracked;
 import org.polyfrost.oneclient.api.BundleService.Choice;
@@ -76,6 +78,7 @@ class BundleRunTest {
     private final Map<String, byte[]> routes = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
     private volatile String etag = "\"v1\"";
+    private final Map<String, Runnable> duringDownload = new ConcurrentHashMap<>();
 
     @BeforeEach
     void start() throws IOException {
@@ -85,6 +88,7 @@ class BundleRunTest {
             exchange.getRequestBody().readAllBytes();
             hits.computeIfAbsent(path, p -> new AtomicInteger()).incrementAndGet();
             byte[] body = routes.get(path);
+            duringDownload.getOrDefault(path, () -> { }).run();
             if (path.equals(CATALOG) && body != null) {
                 if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
                     exchange.sendResponseHeaders(304, -1);
@@ -1083,6 +1087,79 @@ class BundleRunTest {
         Files.move(mods("mine.jar"), mods("mine.jar.disabled"));
         updater.applyUserUpdates(List.of(sha1(mine)));
         assertFalse(Files.exists(mods("mine-2.jar")), "a mod switched off does not come back on");
+    }
+
+    private void writeDuringDownload(String route, String name, byte[] bytes) {
+        duringDownload.put(route, () -> {
+            try {
+                if (bytes == null) Files.delete(mods(name));
+                else Files.write(mods(name), bytes);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+    }
+
+    private void changedDuringTheDownload(byte[] replacement, Choice choice, boolean locked, Set<String> installed, Shipped... next) throws Exception {
+        Shipped same = mod("same", jar("same", "1"));
+        publish("one.mrpack", mod("a", jar("a", "1")), same);
+        run(true);
+        publish("two.mrpack", Stream.concat(Stream.of(same), Stream.of(next)).toArray(Shipped[]::new));
+        etag = "\"v2\"";
+        writeDuringDownload("/files/" + sha1(next[next.length - 1].bytes()), "a.jar", replacement);
+        BundleUpdater updater = updater();
+        if (locked) updater.locked = path -> true;
+        if (choice != null) updater.choose(BUNDLE, "e:ext:a", choice);
+        updater.run(true);
+        exit(updater, path -> false);
+
+        for (String when : List.of("after the update", "after the next check")) {
+            assertEquals(installed, contents().keySet(), when);
+            if (replacement != null) assertEquals(sha1(replacement), contents().get("a.jar"), when);
+            updater = run(false);
+        }
+        assertFalse(updater.state.files.containsKey("mods/a.jar"), "the jar is the player's now");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anUpdateLeavesAJarReplacedDuringTheDownload(boolean locked) throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, locked, Set.of("same.jar", "a.jar"), mod("a", jar("a", "2")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anUpdateUnderANewNameLeavesAJarReplacedDuringTheDownload(boolean locked) throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, locked, Set.of("same.jar", "a.jar"), new Shipped("mods/a-2.jar", "a", jar("a", "2"), true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a", "a-2"})
+    void anUpdateDoesNotBringBackAJarDeletedDuringTheDownload(String name) throws Exception {
+        changedDuringTheDownload(null, null, false, Set.of("same.jar"), new Shipped("mods/" + name + ".jar", "a", jar("a", "2"), true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRemovalLeavesAJarReplacedDuringTheDownload(boolean locked) throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, locked, Set.of("same.jar", "a.jar", "b.jar"), mod("b", jar("b", "1")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void switchingOffLeavesAJarReplacedDuringTheDownload(boolean locked) throws Exception {
+        changedDuringTheDownload(jar("a", "9"), Choice.DISABLED, locked, Set.of("same.jar", "a.jar", "b.jar"), mod("a", jar("a", "1")), mod("b", jar("b", "1")));
+    }
+
+    @Test
+    void aUserUpdateLeavesAJarReplacedDuringTheDownload() throws Exception {
+        byte[] mine = userJar(), replaced = jar("mine", "3");
+        serveUserUpdate(mine);
+        BundleUpdater updater = run(true);
+        writeDuringDownload("/files/mine-2", "mine.jar", replaced);
+        updater.applyUserUpdates(List.of(sha1(mine)));
+        assertArrayEquals(replaced, Files.readAllBytes(mods("mine.jar")));
+        assertFalse(Files.exists(mods("mine-2.jar")));
     }
 
     @Test

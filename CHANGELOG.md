@@ -1,3 +1,6 @@
+## [Unreleased]
+- Fixed mod files that were replaced, deleted, or renamed by hand during a download being overwritten, deleted, or brought back
+
 ## 0.1.0
 - First release: keeps the OneClient bundles up to date from inside the game, the same way the OneClient launcher does
 - Pick bundles and optional mods on first launch, and change them later in the bundle manager
