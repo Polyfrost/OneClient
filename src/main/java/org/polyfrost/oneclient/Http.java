@@ -5,7 +5,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 
 public final class Http {
-    // an unreachable client stops its own threads, so holding it softly releases them once it sits idle
+    // an unreachable client stops its own threads, so a soft reference lets the garbage collector release them
     private static SoftReference<HttpClient> shared = new SoftReference<>(null);
 
     private Http() {
