@@ -120,7 +120,6 @@ class BundleRunTest {
     private BundleUpdater updater(String mc) {
         BundleUpdater updater = new BundleUpdater(game, game.resolve("config/bundleupdater.json"), mc, base);
         assertTrue(updater.load());
-        updater.restoreUpdates();
         return updater;
     }
 
@@ -2011,14 +2010,13 @@ class BundleRunTest {
         run(true);
         routes.remove("/v2/version_files/update");
 
-        BundleUpdater updater = run(false);
-        assertEquals(List.of("2"), updater.snapshot(false).userUpdates().stream().map(UserUpdate::toVersion).toList());
+        BundleServiceImpl service = new BundleServiceImpl(updater());
+        assertEquals(List.of(), service.snapshot().userUpdates(), "nothing is offered before the jars are checked");
+        service.start().join();
+        assertEquals(List.of("2"), service.snapshot().userUpdates().stream().map(UserUpdate::toVersion).toList());
 
         Files.write(mods("mine.jar"), jar("mine", "1-changed"));
-        updater = new BundleUpdater(game, game.resolve("config/bundleupdater.json"), MC, base);
-        assertTrue(updater.load());
-        BundleServiceImpl service = new BundleServiceImpl(updater);
-        assertEquals(List.of(), service.snapshot().userUpdates(), "nothing is offered before the jars are checked");
+        service = new BundleServiceImpl(updater());
         service.start().join();
         assertEquals(List.of(), service.snapshot().userUpdates(), "a jar that changed drops its update");
     }
