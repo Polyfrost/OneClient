@@ -49,7 +49,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -108,10 +107,6 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     private static final int DEPENDENCY_DEPTH = 4;
     static final Duration CHECK_INTERVAL = Duration.ofMinutes(15);
     private static final Duration UNBUDGETED_CHECK = Duration.ofMinutes(2);
-    private static final HttpClient HTTP = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .connectTimeout(Duration.ofSeconds(10))
-        .build();
 
     private Path game;
     private Path dir;
@@ -1087,7 +1082,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         throws IOException, InterruptedException {
         for (int attempt = 1; ; attempt++) {
             try {
-                HttpResponse<T> response = HTTP.send(request, handler);
+                HttpResponse<T> response = Http.client().send(request, handler);
                 if (response.statusCode() < 500 || attempt == HTTP_ATTEMPTS) return response;
             } catch (IOException e) {
                 if (attempt == HTTP_ATTEMPTS) throw e;
