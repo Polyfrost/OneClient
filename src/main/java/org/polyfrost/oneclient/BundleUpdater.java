@@ -516,11 +516,11 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         needed.removeAll(onDisk);
         Map<Install, Path> staged = downloadAll(needed);
         if (staged == null) return false;
+        if (!needed.isEmpty() && !scanMods().equals(mods)) {
+            LOG.info("Mods were changed by hand during the download; nothing applied, planning again next time");
+            return false;
+        }
         onDisk.forEach(install -> staged.put(install, game.resolve(install.target())));
-        present.removeIf(install -> changedByHand(install.replaces()));
-        staged.keySet().removeIf(install -> changedByHand(install.replaces()));
-        List<Rename> renames = plan.renames().stream().filter(rename -> !changedByHand(rename.from())).toList();
-        plan = new Plan(plan.installs(), plan.removals(), renames, plan.userRemoved());
         Map<String, Tracked> planned = Map.copyOf(state.files);
         if (loaderTooOld(plan, staged)) return false;
         Set<Object> lacking = lackingRequirements(plan, present, staged);
@@ -766,7 +766,6 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         });
         if (copies.isEmpty()) return true;
         for (String copy : copies) {
-            refuseChanged(copy, mods.get(copy));
             String[] user = modIdAndVersion(content(copy));
             if (user == null || !older(user[1], bundled[1])) {
                 LOG.info("Not installing {}: your own copy of mod {} is the same or newer", path, bundled[0]);
@@ -1004,17 +1003,6 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         if (from != null) put(from, expect, null);
     }
 
-    private boolean changedByHand(String path) {
-        if (path == null) return false;
-        try {
-            refuseChanged(path, state.files.get(path).sha1());
-            return false;
-        } catch (IOException e) {
-            LOG.warn("Not updating {}", path, e);
-            return true;
-        }
-    }
-
     private void refuseChanged(String path, String expect) throws IOException {
         Pending queued = state.pending.get(path);
         if (!Objects.equals(current(path), expect) || queued != null && !Objects.equals(sha1(resolve(path)), queued.expect())) throw changed(path);
@@ -1034,7 +1022,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             if (!Objects.equals(disk, want)) throw changed(path);
             return;
         }
-        if (want != null && !want.equals(next.expect()) && !Files.exists(staged(want))) throw new NoSuchFileException(staged(want).toString());
+        if (want != null && !Files.exists(staged(want))) throw new NoSuchFileException(staged(want).toString());
         state.pending.put(path, next);
     }
 
