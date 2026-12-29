@@ -257,6 +257,8 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             });
         }
 
+        int changesBefore = changes;
+        boolean nothingQueued = state.pending.isEmpty();
         Map<String, String> mods = scanMods();
         if (complete && !state.onboarded) recognizeModpack(mods);
         followHandEdits(mods);
@@ -283,11 +285,12 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             if (complete) pruneArchives();
         }
 
+        boolean sameMods = nothingQueued && state.pending.isEmpty() && changes == changesBefore;
         commit();
 
         if (check) {
             projects = ProjectInfo.refresh(modrinthApi, modrinthProjects(), projects, dir.resolve("projects.json"));
-            checkUserMods(force);
+            checkUserMods(force, sameMods ? mods : scanMods());
         }
         save();
         noticeRestart();
@@ -1161,9 +1164,9 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         return JsonParser.parseString(response.body()).getAsJsonObject();
     }
 
-    private void checkUserMods(boolean force) throws IOException, InterruptedException {
+    private void checkUserMods(boolean force, Map<String, String> mods) throws IOException, InterruptedException {
         List<Jar> jars = new ArrayList<>();
-        scanMods().forEach((path, sha1) -> {
+        mods.forEach((path, sha1) -> {
             if (!state.files.containsKey(path)) jars.add(new Jar(path, sha1));
         });
         Check check = userMods.check(jars, mcVersion, state.declinedUpdates, state.userUpdates,

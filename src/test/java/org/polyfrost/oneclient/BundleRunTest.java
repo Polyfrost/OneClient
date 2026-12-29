@@ -1061,6 +1061,19 @@ class BundleRunTest {
     }
 
     @Test
+    void aJarTheRunSwitchedOffIsOfferedItsUpdateUnderItsNewName() throws Exception {
+        byte[] mine = jar("mine", "1");
+        publish("one.mrpack", mod("bundled", jar("mine", "1.5")));
+        Files.createDirectories(game.resolve("mods"));
+        Files.write(mods("mine.jar"), mine);
+        serveUserUpdate(mine);
+
+        BundleUpdater updater = run(true);
+        assertTrue(Files.exists(mods("mine.jar.disabled")));
+        assertEquals(List.of("mods/mine.jar.disabled"), updater.state.userUpdates.stream().map(UserUpdate::path).toList());
+    }
+
+    @Test
     void aUserUpdateIsDroppedOnceItsJarChanged() throws Exception {
         byte[] mine = userJar(), replaced = jar("mine", "3");
         serveUserUpdate(mine);
