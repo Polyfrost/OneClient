@@ -290,7 +290,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
 
         if (check) {
             projects = ProjectInfo.refresh(modrinthApi, modrinthProjects(), projects, dir.resolve("projects.json"));
-            checkUserMods(force, sameMods ? mods : scanMods());
+            checkUserMods(force, sameMods && listMods().equals(mods.keySet()) ? mods : scanMods());
         }
         save();
         noticeRestart();
