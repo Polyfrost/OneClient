@@ -32,12 +32,12 @@ final class BundleServiceImpl implements BundleService {
 
     BundleServiceImpl(BundleUpdater updater) {
         this.updater = updater;
-        snapshot = updater.snapshot(true);
+        snapshot = updater.snapshot(false);
     }
 
     CompletableFuture<Void> start() {
         return CompletableFuture.runAsync(() -> {
-            updater.dropChangedUpdates();
+            updater.restoreUpdates();
             runNow(false);
         }, executor);
     }

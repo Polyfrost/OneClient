@@ -121,6 +121,8 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     Version loaderVersion;
     Set<String> environment = Set.of("minecraft", "java", "fabricloader");
     private List<Bundle> loaded = List.of();
+    // not offered until their jars are checked, which is too slow for the launch thread
+    private List<UserUpdate> savedUpdates = List.of();
     private final Map<String, Long> sizes = new HashMap<>();
     private Map<String, Info> projects = Map.of();
     private final Set<Path> heldBack = new HashSet<>();
@@ -207,6 +209,8 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         state.fill();
         if (!state.onboarded && !state.files.isEmpty() && !savedKey(statePath, "onboarded")) state.onboarded = true;
         catchUp();
+        savedUpdates = state.userUpdates;
+        state.userUpdates = List.of();
         projects = ProjectInfo.read(dir.resolve("projects.json"));
         return true;
     }
@@ -219,14 +223,14 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
     }
 
-    void dropChangedUpdates() {
-        state.userUpdates = state.userUpdates.stream().filter(this::stillPresent).toList();
+    void restoreUpdates() {
+        state.userUpdates = savedUpdates.stream().filter(this::stillPresent).toList();
     }
 
     private boolean stillPresent(UserUpdate update) {
         try {
             return update.hash().equals(current(update.path()));
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             return false;
         }
     }
