@@ -517,6 +517,10 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         Map<Install, Path> staged = downloadAll(needed);
         if (staged == null) return false;
         onDisk.forEach(install -> staged.put(install, game.resolve(install.target())));
+        present.removeIf(install -> changedByHand(install.replaces()));
+        staged.keySet().removeIf(install -> changedByHand(install.replaces()));
+        List<Rename> renames = plan.renames().stream().filter(rename -> !changedByHand(rename.from())).toList();
+        plan = new Plan(plan.installs(), plan.removals(), renames, plan.userRemoved());
         if (loaderTooOld(plan, staged)) return false;
         Set<Object> lacking = lackingRequirements(plan, present, staged);
         staged.keySet().removeIf(install -> {
@@ -558,7 +562,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             try {
                 if (install.replaces() == null) {
                     if (userModIds == null) userModIds = userModIds();
-                    if (!makeWay(install, entry.getValue(), userModIds)) {
+                    if (!makeWay(install, entry.getValue(), userModIds, mods)) {
                         heldBack.add(entry.getValue());
                         continue;
                     }
@@ -748,7 +752,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
     }
 
-    private boolean makeWay(Install install, Path staged, Map<String, String> userModIds) throws IOException {
+    private boolean makeWay(Install install, Path staged, Map<String, String> userModIds, Map<String, String> mods) throws IOException {
         String path = install.file().path();
         if (!path.startsWith("mods/") || !path.endsWith(".jar")) return true;
         String[] bundled = modIdAndVersion(staged);
@@ -758,18 +762,18 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             if (id.equals(bundled[0])) copies.add(jar);
         });
         if (copies.isEmpty()) return true;
-        Map<String, String> compared = new HashMap<>();
         for (String copy : copies) {
-            compared.put(copy, current(copy));
+            refuseChanged(copy, mods.get(copy));
             String[] user = modIdAndVersion(content(copy));
             if (user == null || !older(user[1], bundled[1])) {
                 LOG.info("Not installing {}: your own copy of mod {} is the same or newer", path, bundled[0]);
                 return false;
             }
         }
+        if (!copies.contains(path)) refuseOverwrite(path, install.file().sha1());
         for (String copy : copies) {
             try {
-                rename(copy, compared.get(copy), copy + DISABLED);
+                rename(copy, mods.get(copy), copy + DISABLED);
                 userModIds.remove(copy);
                 changes++;
                 LOG.info("Switched off your older copy {} of mod {}", copy, bundled[0]);
@@ -997,6 +1001,17 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         if (from != null) put(from, expect, null);
     }
 
+    private boolean changedByHand(String path) {
+        if (path == null) return false;
+        try {
+            refuseChanged(path, state.files.get(path).sha1());
+            return false;
+        } catch (IOException e) {
+            LOG.warn("Not updating {}", path, e);
+            return true;
+        }
+    }
+
     private void refuseChanged(String path, String expect) throws IOException {
         Pending queued = state.pending.get(path);
         if (!Objects.equals(current(path), expect) || queued != null && !Objects.equals(sha1(resolve(path)), queued.expect())) throw changed(path);
@@ -1011,12 +1026,12 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         Pending queued = state.pending.get(path);
         String disk = sha1(file);
         Pending next = new Pending(queued == null ? expect : queued.expect(), want);
-        if (want != null && !want.equals(next.expect()) && !Files.exists(staged(want))) throw new NoSuchFileException(staged(want).toString());
         if (Objects.equals(disk, want) || !Objects.equals(disk, next.expect())) {
             state.pending.remove(path);
             if (!Objects.equals(disk, want)) throw changed(path);
             return;
         }
+        if (want != null && !want.equals(next.expect()) && !Files.exists(staged(want))) throw new NoSuchFileException(staged(want).toString());
         state.pending.put(path, next);
     }
 

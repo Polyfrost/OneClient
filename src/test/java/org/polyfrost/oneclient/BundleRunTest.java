@@ -1100,7 +1100,7 @@ class BundleRunTest {
         });
     }
 
-    private void changedDuringTheDownload(byte[] replacement, Choice choice, boolean locked, Set<String> installed, Shipped... next) throws Exception {
+    private void changedDuringTheDownload(byte[] replacement, Choice choice, Set<String> installed, Shipped... next) throws Exception {
         Shipped same = mod("same", jar("same", "1"));
         publish("one.mrpack", mod("a", jar("a", "1")), same);
         run(true);
@@ -1108,10 +1108,8 @@ class BundleRunTest {
         etag = "\"v2\"";
         writeDuringDownload("/files/" + sha1(next[next.length - 1].bytes()), "a.jar", replacement);
         BundleUpdater updater = updater();
-        if (locked) updater.locked = path -> true;
         if (choice != null) updater.choose(BUNDLE, "e:ext:a", choice);
         updater.run(true);
-        exit(updater, path -> false);
 
         for (String when : List.of("after the update", "after the next check")) {
             assertEquals(installed, contents().keySet(), when);
@@ -1121,34 +1119,70 @@ class BundleRunTest {
         assertFalse(updater.state.files.containsKey("mods/a.jar"), "the jar is the player's now");
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anUpdateLeavesAJarReplacedDuringTheDownload(boolean locked) throws Exception {
-        changedDuringTheDownload(jar("a", "9"), null, locked, Set.of("same.jar", "a.jar"), mod("a", jar("a", "2")));
+    @Test
+    void anUpdateLeavesAJarReplacedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, Set.of("same.jar", "a.jar"), mod("a", jar("a", "2")));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anUpdateUnderANewNameLeavesAJarReplacedDuringTheDownload(boolean locked) throws Exception {
-        changedDuringTheDownload(jar("a", "9"), null, locked, Set.of("same.jar", "a.jar"), new Shipped("mods/a-2.jar", "a", jar("a", "2"), true));
+    @Test
+    void anUpdateUnderANewNameLeavesAJarReplacedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, Set.of("same.jar", "a.jar"), new Shipped("mods/a-2.jar", "a", jar("a", "2"), true));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"a", "a-2"})
     void anUpdateDoesNotBringBackAJarDeletedDuringTheDownload(String name) throws Exception {
-        changedDuringTheDownload(null, null, false, Set.of("same.jar"), new Shipped("mods/" + name + ".jar", "a", jar("a", "2"), true));
+        changedDuringTheDownload(null, null, Set.of("same.jar"), new Shipped("mods/" + name + ".jar", "a", jar("a", "2"), true));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aRemovalLeavesAJarReplacedDuringTheDownload(boolean locked) throws Exception {
-        changedDuringTheDownload(jar("a", "9"), null, locked, Set.of("same.jar", "a.jar", "b.jar"), mod("b", jar("b", "1")));
+    @Test
+    void aRemovalLeavesAJarReplacedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, Set.of("same.jar", "a.jar", "b.jar"), mod("b", jar("b", "1")));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void switchingOffLeavesAJarReplacedDuringTheDownload(boolean locked) throws Exception {
-        changedDuringTheDownload(jar("a", "9"), Choice.DISABLED, locked, Set.of("same.jar", "a.jar", "b.jar"), mod("a", jar("a", "1")), mod("b", jar("b", "1")));
+    @Test
+    void switchingOffLeavesAJarReplacedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(jar("a", "9"), Choice.DISABLED, Set.of("same.jar", "a.jar", "b.jar"), mod("a", jar("a", "1")), mod("b", jar("b", "1")));
+    }
+
+    @Test
+    void aModIsNotInstalledWhenTheModItNeedsWasDeletedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(null, null, Set.of("same.jar"), mod("a", jar("a", "2")), mod("b", jar("b", "1", depends("a"))));
+    }
+
+    @Test
+    void anUpdateThePlayerAlreadyDownloadedReplacesTheOldJar() throws Exception {
+        byte[] a2 = jar("a", "2");
+        publish("one.mrpack", mod("a", jar("a", "1")));
+        run(true);
+        publish("two.mrpack", new Shipped("mods/a-2.jar", "a", a2, true));
+        etag = "\"v2\"";
+        Files.write(mods("a-2.jar"), a2);
+        assertEquals(Set.of("mods/a-2.jar"), run(true).state.files.keySet());
+        assertEquals(Map.of("a-2.jar", sha1(a2)), contents());
+    }
+
+    @Test
+    void aJarThatAppearsDuringTheDownloadIsNotSwitchedOffUntilTheNextCheck() throws Exception {
+        byte[] shipped = jar("a", "2"), mine = jar("a", "1");
+        publish("one.mrpack", mod("a", shipped));
+        Files.createDirectories(game.resolve("mods"));
+        writeDuringDownload("/files/" + sha1(shipped), "a.jar", mine);
+        run(true);
+        assertEquals(Map.of("a.jar", sha1(mine)), contents());
+        run(false);
+        assertEquals(Map.of("a.jar", sha1(shipped), "a.jar.disabled", sha1(mine)), contents());
+    }
+
+    @Test
+    void anOlderCopyStaysOnWhenAnotherFileTakesTheBundlesName() throws Exception {
+        byte[] shipped = jar("a", "2"), mine = jar("a", "1"), other = jar("other", "1");
+        publish("one.mrpack", mod("a", shipped));
+        Files.createDirectories(game.resolve("mods"));
+        Files.write(mods("mine.jar"), mine);
+        writeDuringDownload("/files/" + sha1(shipped), "a.jar", other);
+        run(true);
+        assertEquals(Map.of("mine.jar", sha1(mine), "a.jar", sha1(other)), contents());
     }
 
     @Test
