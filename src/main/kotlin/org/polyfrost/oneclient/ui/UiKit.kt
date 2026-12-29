@@ -318,7 +318,8 @@ private object IconCache {
             val response = Http.client().send(request, HttpResponse.BodyHandlers.ofByteArray())
             if (response.statusCode() != 200) null else PolyBitmap.decode(response.body())?.asComposeImageBitmap()
         }.getOrNull()
-        if (bitmap == null) failed += url else cache[url] = SoftReference(bitmap)
+        if (bitmap != null) cache[url] = SoftReference(bitmap)
+        else if (!cache.containsKey(url)) failed += url
         return bitmap
     }
 }
