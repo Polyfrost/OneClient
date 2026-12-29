@@ -1186,6 +1186,17 @@ class BundleRunTest {
     }
 
     @Test
+    void aJarWhoseBundleEntryGetsANewKeyStays() throws Exception {
+        byte[] a = jar("a", "1");
+        publish("one.mrpack", mod("a", a));
+        run(true);
+        publish("two.mrpack", new Shipped("mods/a.jar", "renamed", a, true));
+        etag = "\"v2\"";
+        assertEquals(Map.of("mods/a.jar", new Tracked(BUNDLE, "e:ext:renamed", sha1(a))), run(true).state.files);
+        assertEquals(Map.of("a.jar", sha1(a)), contents());
+    }
+
+    @Test
     void aUserUpdateLeavesAJarReplacedDuringTheDownload() throws Exception {
         byte[] mine = userJar(), replaced = jar("mine", "3");
         serveUserUpdate(mine);

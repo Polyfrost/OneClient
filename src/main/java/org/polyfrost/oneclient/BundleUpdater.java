@@ -521,6 +521,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         staged.keySet().removeIf(install -> changedByHand(install.replaces()));
         List<Rename> renames = plan.renames().stream().filter(rename -> !changedByHand(rename.from())).toList();
         plan = new Plan(plan.installs(), plan.removals(), renames, plan.userRemoved());
+        Map<String, Tracked> planned = Map.copyOf(state.files);
         if (loaderTooOld(plan, staged)) return false;
         Set<Object> lacking = lackingRequirements(plan, present, staged);
         staged.keySet().removeIf(install -> {
@@ -578,6 +579,8 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
 
         for (String path : plan.removals()) {
+            // another bundle entry took the file over
+            if (!planned.get(path).equals(state.files.get(path))) continue;
             if (ownDependency(path)) {
                 LOG.info("Keeping {}: OneClient needs it", path);
                 state.files.remove(path);
