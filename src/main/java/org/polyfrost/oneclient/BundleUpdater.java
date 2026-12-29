@@ -207,7 +207,6 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         state.fill();
         if (!state.onboarded && !state.files.isEmpty() && !savedKey(statePath, "onboarded")) state.onboarded = true;
         catchUp();
-        state.userUpdates = state.userUpdates.stream().filter(this::stillPresent).toList();
         projects = ProjectInfo.read(dir.resolve("projects.json"));
         return true;
     }
@@ -218,6 +217,10 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    void dropChangedUpdates() {
+        state.userUpdates = state.userUpdates.stream().filter(this::stillPresent).toList();
     }
 
     private boolean stillPresent(UserUpdate update) {

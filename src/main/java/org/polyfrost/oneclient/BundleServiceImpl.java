@@ -36,7 +36,10 @@ final class BundleServiceImpl implements BundleService {
     }
 
     CompletableFuture<Void> start() {
-        return run(false);
+        return CompletableFuture.runAsync(() -> {
+            updater.dropChangedUpdates();
+            runNow(false);
+        }, executor);
     }
 
     @Override

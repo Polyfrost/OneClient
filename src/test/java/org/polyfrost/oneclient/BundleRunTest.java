@@ -2001,6 +2001,8 @@ class BundleRunTest {
         assertEquals(List.of("2"), updater.snapshot(false).userUpdates().stream().map(UserUpdate::toVersion).toList());
 
         Files.write(mods("mine.jar"), jar("mine", "1-changed"));
-        assertEquals(List.of(), updater().snapshot(false).userUpdates(), "a jar that changed drops its update");
+        updater = updater();
+        updater.dropChangedUpdates();
+        assertEquals(List.of(), updater.snapshot(false).userUpdates(), "a jar that changed drops its update");
     }
 }
