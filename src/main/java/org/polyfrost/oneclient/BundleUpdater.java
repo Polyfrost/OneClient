@@ -521,7 +521,12 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         needed.removeAll(onDisk);
         Map<Install, Path> staged = downloadAll(needed);
         if (staged == null) return false;
+        if (!needed.isEmpty() && !scanMods().equals(mods)) {
+            LOG.info("Mods were changed by hand during the download; nothing applied, planning again next time");
+            return false;
+        }
         onDisk.forEach(install -> staged.put(install, game.resolve(install.target())));
+        Map<String, Tracked> planned = Map.copyOf(state.files);
         if (loaderTooOld(plan, staged)) return false;
         Set<Object> lacking = lackingRequirements(plan, present, staged);
         staged.keySet().removeIf(install -> {
@@ -537,7 +542,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         for (Rename rename : plan.renames()) {
             if (lacking.contains(rename)) continue;
             try {
-                rename(rename.from(), rename.to());
+                rename(rename.from(), state.files.get(rename.from()).sha1(), rename.to());
             } catch (IOException e) {
                 LOG.warn("Could not rename {} to {}", rename.from(), rename.to(), e);
                 continue;
@@ -549,7 +554,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
 
         for (Install install : present) {
             try {
-                swap(install.replaces(), install.file().sha1(), install.target());
+                swap(install.replaces(), replaced(install), install.file().sha1(), install.target());
             } catch (IOException e) {
                 LOG.warn("Not installing {}", install.target(), e);
                 continue;
@@ -560,15 +565,15 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         Map<String, String> userModIds = null;
         for (Map.Entry<Install, Path> entry : staged.entrySet()) {
             Install install = entry.getKey();
-            if (install.replaces() == null) {
-                if (userModIds == null) userModIds = userModIds();
-                if (!makeWay(install, entry.getValue(), userModIds)) {
-                    heldBack.add(entry.getValue());
-                    continue;
-                }
-            }
             try {
-                swap(install.replaces(), install.file().sha1(), install.target());
+                if (install.replaces() == null) {
+                    if (userModIds == null) userModIds = userModIds();
+                    if (!makeWay(install, entry.getValue(), userModIds, mods)) {
+                        heldBack.add(entry.getValue());
+                        continue;
+                    }
+                }
+                swap(install.replaces(), replaced(install), install.file().sha1(), install.target());
             } catch (IOException e) {
                 LOG.warn("Could not install {}", install.target(), e);
                 heldBack.add(entry.getValue());
@@ -579,6 +584,8 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
 
         for (String path : plan.removals()) {
+            // another bundle entry took the file over
+            if (!planned.get(path).equals(state.files.get(path))) continue;
             if (ownDependency(path)) {
                 LOG.info("Keeping {}: OneClient needs it", path);
                 state.files.remove(path);
@@ -586,7 +593,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
                 continue;
             }
             try {
-                put(path, null);
+                put(path, state.files.get(path).sha1(), null);
             } catch (IOException e) {
                 LOG.warn("Could not remove {}", path, e);
                 continue;
@@ -753,7 +760,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
     }
 
-    private boolean makeWay(Install install, Path staged, Map<String, String> userModIds) {
+    private boolean makeWay(Install install, Path staged, Map<String, String> userModIds, Map<String, String> mods) throws IOException {
         String path = install.file().path();
         if (!path.startsWith("mods/") || !path.endsWith(".jar")) return true;
         String[] bundled = modIdAndVersion(staged);
@@ -770,9 +777,10 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
                 return false;
             }
         }
+        if (!copies.contains(path)) refuseOverwrite(path, install.file().sha1());
         for (String copy : copies) {
             try {
-                rename(copy, copy + DISABLED);
+                rename(copy, mods.get(copy), copy + DISABLED);
                 userModIds.remove(copy);
                 changes++;
                 LOG.info("Switched off your older copy {} of mod {}", copy, bundled[0]);
@@ -928,7 +936,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
                     if (bundle.files().stream().anyMatch(f -> f.key().equals(tracked.key()))) choose(bundle.name(), tracked.key(), Choice.DISABLED);
                 }
             } else if (exists(path)) {
-                rename(path, path + DISABLED);
+                rename(path, current(path), path + DISABLED);
                 changes++;
             }
         }
@@ -979,28 +987,47 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         if (there != null && !there.equals(sha1)) throw new FileAlreadyExistsException(path);
     }
 
-    private void rename(String from, String to) throws IOException {
-        swap(from, stage(content(from)), to);
+    private String replaced(Install install) {
+        return install.replaces() == null ? null : state.files.get(install.replaces()).sha1();
     }
 
-    private void swap(String from, String sha1, String to) throws IOException {
-        if (!to.equals(from) && !to.startsWith("mods/") && exists(to)) throw new FileAlreadyExistsException(to);
-        if (!to.equals(from)) refuseOverwrite(to, sha1);
-        put(to, sha1);
-        if (from != null && !to.equals(from)) put(from, null);
+    private void rename(String from, String expect, String to) throws IOException {
+        swap(from, expect, stage(content(from)), to);
     }
 
-    private void put(String path, String want) throws IOException {
+    private void swap(String from, String expect, String sha1, String to) throws IOException {
+        if (to.equals(from)) {
+            put(to, expect, sha1);
+            return;
+        }
+        if (!to.startsWith("mods/") && exists(to)) throw new FileAlreadyExistsException(to);
+        refuseOverwrite(to, sha1);
+        // checked before anything is queued, so the new file does not end up beside one the player put there
+        if (from != null) refuseChanged(from, expect);
+        put(to, null, sha1);
+        if (from != null) put(from, expect, null);
+    }
+
+    private void refuseChanged(String path, String expect) throws IOException {
+        Pending queued = state.pending.get(path);
+        if (!Objects.equals(current(path), expect) || queued != null && !Objects.equals(sha1(resolve(path)), queued.expect())) throw changed(path);
+    }
+
+    private static IOException changed(String path) {
+        return new IOException(path + " was changed by hand; leaving it alone");
+    }
+
+    private void put(String path, String expect, String want) throws IOException {
         Path file = resolve(path);
         Pending queued = state.pending.get(path);
         String disk = sha1(file);
-        Pending next = new Pending(queued == null ? disk : queued.expect(), want);
-        if (want != null && !want.equals(next.expect()) && !Files.exists(staged(want))) throw new NoSuchFileException(staged(want).toString());
+        Pending next = new Pending(queued == null ? expect : queued.expect(), want);
         if (Objects.equals(disk, want) || !Objects.equals(disk, next.expect())) {
             state.pending.remove(path);
-            if (!Objects.equals(disk, want) && want != null) throw new FileAlreadyExistsException(path);
+            if (!Objects.equals(disk, want)) throw changed(path);
             return;
         }
+        if (want != null && !Files.exists(staged(want))) throw new NoSuchFileException(staged(want).toString());
         state.pending.put(path, next);
     }
 
@@ -1214,7 +1241,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
                         continue;
                     }
                 }
-                swap(update.path(), stage(staged.file()), to);
+                swap(update.path(), update.hash(), stage(staged.file()), to);
                 updated.add(to);
                 changes++;
             } catch (LoaderTooOld e) {
@@ -1288,7 +1315,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
                     continue;
                 }
                 String to = "mods/" + staged.fileName();
-                swap(null, stage(staged.file()), to);
+                swap(null, null, stage(staged.file()), to);
                 installed.add(to);
                 changes++;
             } catch (IOException | RuntimeException e) {

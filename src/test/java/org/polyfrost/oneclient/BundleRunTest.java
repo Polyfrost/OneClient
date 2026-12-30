@@ -16,6 +16,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.polyfrost.oneclient.Deleter.Pending;
 import org.polyfrost.oneclient.Planner.Tracked;
 import org.polyfrost.oneclient.api.BundleService.Choice;
@@ -76,6 +78,7 @@ class BundleRunTest {
     private final Map<String, byte[]> routes = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
     private volatile String etag = "\"v1\"";
+    private final Map<String, Runnable> duringDownload = new ConcurrentHashMap<>();
 
     @BeforeEach
     void start() throws IOException {
@@ -85,6 +88,7 @@ class BundleRunTest {
             exchange.getRequestBody().readAllBytes();
             hits.computeIfAbsent(path, p -> new AtomicInteger()).incrementAndGet();
             byte[] body = routes.get(path);
+            duringDownload.getOrDefault(path, () -> { }).run();
             if (path.equals(CATALOG) && body != null) {
                 if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
                     exchange.sendResponseHeaders(304, -1);
@@ -1096,6 +1100,152 @@ class BundleRunTest {
         Files.move(mods("mine.jar"), mods("mine.jar.disabled"));
         updater.applyUserUpdates(List.of(sha1(mine)));
         assertFalse(Files.exists(mods("mine-2.jar")), "a mod switched off does not come back on");
+    }
+
+    private void writeDuringDownload(String route, String name, byte[] bytes) {
+        duringDownload.put(route, () -> {
+            try {
+                if (bytes == null) Files.delete(mods(name));
+                else Files.write(mods(name), bytes);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+    }
+
+    private void changedDuringTheDownload(byte[] replacement, Choice choice, Set<String> installed, Shipped... next) throws Exception {
+        Shipped same = mod("same", jar("same", "1"));
+        publish("one.mrpack", mod("a", jar("a", "1")), same);
+        run(true);
+        publish("two.mrpack", Stream.concat(Stream.of(same), Stream.of(next)).toArray(Shipped[]::new));
+        etag = "\"v2\"";
+        writeDuringDownload("/files/" + sha1(next[next.length - 1].bytes()), "a.jar", replacement);
+        BundleUpdater updater = updater();
+        if (choice != null) updater.choose(BUNDLE, "e:ext:a", choice);
+        updater.run(true);
+
+        Map<String, String> wanted = new TreeMap<>(Map.of("same.jar", sha1(same.bytes())));
+        if (replacement != null) wanted.put("a.jar", sha1(replacement));
+        assertEquals(wanted, contents());
+
+        updater = run(false);
+        assertEquals(installed, contents().keySet(), "after the next check");
+        if (replacement != null) assertEquals(sha1(replacement), contents().get("a.jar"), "after the next check");
+        assertFalse(updater.state.files.containsKey("mods/a.jar"), "the jar is the player's now");
+    }
+
+    @Test
+    void anUpdateLeavesAJarReplacedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, Set.of("same.jar", "a.jar"), mod("a", jar("a", "2")));
+    }
+
+    @Test
+    void anUpdateUnderANewNameLeavesAJarReplacedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, Set.of("same.jar", "a.jar"), new Shipped("mods/a-2.jar", "a", jar("a", "2"), true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a", "a-2"})
+    void anUpdateDoesNotBringBackAJarDeletedDuringTheDownload(String name) throws Exception {
+        changedDuringTheDownload(null, null, Set.of("same.jar"), new Shipped("mods/" + name + ".jar", "a", jar("a", "2"), true));
+    }
+
+    @Test
+    void aRemovalLeavesAJarReplacedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(jar("a", "9"), null, Set.of("same.jar", "a.jar", "b.jar"), mod("b", jar("b", "1")));
+    }
+
+    @Test
+    void switchingOffLeavesAJarReplacedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(jar("a", "9"), Choice.DISABLED, Set.of("same.jar", "a.jar", "b.jar"), mod("a", jar("a", "1")), mod("b", jar("b", "1")));
+    }
+
+    @Test
+    void aModIsNotInstalledWhenTheModItNeedsWasDeletedDuringTheDownload() throws Exception {
+        changedDuringTheDownload(null, null, Set.of("same.jar"), mod("a", jar("a", "2")), mod("b", jar("b", "1", depends("a"))));
+    }
+
+    @Test
+    void aModWaitsWhenAnOlderCopyOfTheModItNeedsAppearsDuringTheDownload() throws Exception {
+        byte[] a = jar("a", "2", "", jar("lib", "1")), b = jar("b", "1", depends("lib")), mine = jar("a", "1");
+        publish("one.mrpack", mod("a", a), mod("b", b));
+        Files.createDirectories(game.resolve("mods"));
+        writeDuringDownload("/files/" + sha1(b), "mine.jar", mine);
+        run(true);
+        assertEquals(Map.of("mine.jar", sha1(mine)), contents());
+        run(false);
+        assertEquals(Map.of("a.jar", sha1(a), "b.jar", sha1(b), "mine.jar.disabled", sha1(mine)), contents());
+    }
+
+    @Test
+    void anUpdateThePlayerAlreadyDownloadedReplacesTheOldJar() throws Exception {
+        byte[] a2 = jar("a", "2");
+        publish("one.mrpack", mod("a", jar("a", "1")));
+        run(true);
+        publish("two.mrpack", new Shipped("mods/a-2.jar", "a", a2, true));
+        etag = "\"v2\"";
+        Files.write(mods("a-2.jar"), a2);
+        assertEquals(Set.of("mods/a-2.jar"), run(true).state.files.keySet());
+        assertEquals(Map.of("a-2.jar", sha1(a2)), contents());
+    }
+
+    @Test
+    void aJarThatAppearsDuringTheDownloadIsNotSwitchedOffUntilTheNextCheck() throws Exception {
+        byte[] shipped = jar("a", "2"), mine = jar("a", "1");
+        publish("one.mrpack", mod("a", shipped));
+        Files.createDirectories(game.resolve("mods"));
+        writeDuringDownload("/files/" + sha1(shipped), "a.jar", mine);
+        run(true);
+        assertEquals(Map.of("a.jar", sha1(mine)), contents());
+        run(false);
+        assertEquals(Map.of("a.jar", sha1(shipped), "a.jar.disabled", sha1(mine)), contents());
+    }
+
+    @Test
+    void anOlderCopyStaysOnWhenAnotherFileHasTheBundlesName() throws Exception {
+        byte[] shipped = jar("a", "2"), mine = jar("a", "1"), other = jar("other", "1");
+        publish("one.mrpack", mod("a", shipped));
+        Files.createDirectories(game.resolve("mods"));
+        Files.write(mods("mine.jar"), mine);
+        Files.write(mods("a.jar"), other);
+        run(true);
+        assertEquals(Map.of("mine.jar", sha1(mine), "a.jar", sha1(other)), contents());
+    }
+
+    @Test
+    void anEditedShaderpackIsKeptWithoutDownloadingItsUpdateAgain() throws Exception {
+        byte[] two = "shaders 2".getBytes(StandardCharsets.UTF_8), mine = "mine".getBytes(StandardCharsets.UTF_8);
+        publish("one.mrpack", new Shipped("shaderpacks/pack.zip", "pack", "shaders 1".getBytes(StandardCharsets.UTF_8), true));
+        run(true);
+        Files.write(shaderpack(), mine);
+        publish("two.mrpack", new Shipped("shaderpacks/pack.zip", "pack", two, true));
+        etag = "\"v2\"";
+        run(true);
+        run(false);
+        assertArrayEquals(mine, Files.readAllBytes(shaderpack()));
+        assertEquals(1, hits("/files/" + sha1(two)));
+    }
+
+    @Test
+    void aJarWhoseBundleEntryGetsANewKeyStays() throws Exception {
+        byte[] a = jar("a", "1");
+        publish("one.mrpack", mod("a", a));
+        run(true);
+        publish("two.mrpack", new Shipped("mods/a.jar", "renamed", a, true));
+        etag = "\"v2\"";
+        assertEquals(Map.of("mods/a.jar", new Tracked(BUNDLE, "e:ext:renamed", sha1(a))), run(true).state.files);
+        assertEquals(Map.of("a.jar", sha1(a)), contents());
+    }
+
+    @Test
+    void aUserUpdateLeavesAJarReplacedDuringTheDownload() throws Exception {
+        byte[] mine = userJar(), replaced = jar("mine", "3");
+        serveUserUpdate(mine);
+        BundleUpdater updater = run(true);
+        writeDuringDownload("/files/mine-2", "mine.jar", replaced);
+        updater.applyUserUpdates(List.of(sha1(mine)));
+        assertArrayEquals(replaced, Files.readAllBytes(mods("mine.jar")));
+        assertFalse(Files.exists(mods("mine-2.jar")));
     }
 
     @Test
