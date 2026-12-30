@@ -1065,6 +1065,19 @@ class BundleRunTest {
     }
 
     @Test
+    void aJarTheRunSwitchedOffIsOfferedItsUpdateUnderItsNewName() throws Exception {
+        byte[] mine = jar("mine", "1");
+        publish("one.mrpack", mod("bundled", jar("mine", "1.5")));
+        Files.createDirectories(game.resolve("mods"));
+        Files.write(mods("mine.jar"), mine);
+        serveUserUpdate(mine);
+
+        BundleUpdater updater = run(true);
+        assertTrue(Files.exists(mods("mine.jar.disabled")));
+        assertEquals(List.of("mods/mine.jar.disabled"), updater.state.userUpdates.stream().map(UserUpdate::path).toList());
+    }
+
+    @Test
     void aUserUpdateIsDroppedOnceItsJarChanged() throws Exception {
         byte[] mine = userJar(), replaced = jar("mine", "3");
         serveUserUpdate(mine);
@@ -2147,10 +2160,14 @@ class BundleRunTest {
         run(true);
         routes.remove("/v2/version_files/update");
 
-        BundleUpdater updater = run(false);
-        assertEquals(List.of("2"), updater.snapshot(false).userUpdates().stream().map(UserUpdate::toVersion).toList());
+        BundleServiceImpl service = new BundleServiceImpl(updater());
+        assertEquals(List.of(), service.snapshot().userUpdates(), "nothing is offered before the jars are checked");
+        service.start().join();
+        assertEquals(List.of("2"), service.snapshot().userUpdates().stream().map(UserUpdate::toVersion).toList());
 
         Files.write(mods("mine.jar"), jar("mine", "1-changed"));
-        assertEquals(List.of(), updater().snapshot(false).userUpdates(), "a jar that changed drops its update");
+        service = new BundleServiceImpl(updater());
+        service.start().join();
+        assertEquals(List.of(), service.snapshot().userUpdates(), "a jar that changed drops its update");
     }
 }

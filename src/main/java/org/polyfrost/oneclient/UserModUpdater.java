@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -48,10 +47,6 @@ public final class UserModUpdater {
     private static final Comparator<JsonObject> NEWEST_RELEASE = Comparator
         .comparing((JsonObject v) -> "release".equals(BundleUpdater.string(v, "version_type")))
         .thenComparing(v -> Instant.parse(v.get("date_published").getAsString()));
-    private static final HttpClient HTTP = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .connectTimeout(Duration.ofSeconds(10))
-        .build();
 
     private final String api;
 
@@ -212,7 +207,7 @@ public final class UserModUpdater {
     }
 
     private static CompletableFuture<JsonElement> sendAsync(HttpRequest.Builder request, Duration timeout) {
-        return HTTP.sendAsync(request.timeout(timeout).header("User-Agent", USER_AGENT).build(), HttpResponse.BodyHandlers.ofString())
+        return Http.client().sendAsync(request.timeout(timeout).header("User-Agent", USER_AGENT).build(), HttpResponse.BodyHandlers.ofString())
             .thenApply(r -> {
                 if (r.statusCode() != 200) throw new IllegalStateException("HTTP " + r.statusCode() + " from " + r.uri());
                 return JsonParser.parseString(r.body());
@@ -233,7 +228,7 @@ public final class UserModUpdater {
 
     private static <T> HttpResponse<T> send(HttpRequest.Builder request, HttpResponse.BodyHandler<T> handler)
         throws IOException, InterruptedException {
-        HttpResponse<T> response = HTTP.send(request.header("User-Agent", USER_AGENT).build(), handler);
+        HttpResponse<T> response = Http.client().send(request.header("User-Agent", USER_AGENT).build(), handler);
         if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode() + " from " + response.uri());
         return response;
     }

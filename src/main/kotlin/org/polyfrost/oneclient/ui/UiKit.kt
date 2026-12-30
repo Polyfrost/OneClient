@@ -51,8 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import java.lang.ref.SoftReference
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -79,6 +79,7 @@ import org.polyfrost.design.ui.components.polyGlassSurface
 import org.polyfrost.design.ui.theme.PolyTheme
 import org.polyfrost.design.ui.theme.ProvidePolyTheme
 import org.polyfrost.design.ui.theme.ThemeStyle
+import org.polyfrost.oneclient.Http
 import org.polyfrost.oneclient.api.BundleService.FileRef
 import org.polyfrost.oneclient.api.BundleService.FileView
 import org.polyfrost.oneclient.api.BundleService.UpdateMode
@@ -304,21 +305,20 @@ internal fun RemoteIcon(url: String?, size: Dp) {
 }
 
 private object IconCache {
-    private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build()
-    private val cache = ConcurrentHashMap<String, ImageBitmap>()
+    private val cache = ConcurrentHashMap<String, SoftReference<ImageBitmap>>()
     private val failed = ConcurrentHashMap.newKeySet<String>()
 
-    fun peek(url: String): ImageBitmap? = cache[url]
+    fun peek(url: String): ImageBitmap? = cache[url]?.get()
 
     fun load(url: String): ImageBitmap? {
-        cache[url]?.let { return it }
-        if (url in failed) return null
+        peek(url)?.let { return it }
+        if (url in failed && !cache.containsKey(url)) return null
         val bitmap = runCatching {
             val request = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "Polyfrost/oneclient").timeout(Duration.ofSeconds(15)).build()
-            val response = http.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            val response = Http.client().send(request, HttpResponse.BodyHandlers.ofByteArray())
             if (response.statusCode() != 200) null else PolyBitmap.decode(response.body())?.asComposeImageBitmap()
         }.getOrNull()
-        if (bitmap == null) failed += url else cache[url] = bitmap
+        if (bitmap == null) failed += url else cache[url] = SoftReference(bitmap)
         return bitmap
     }
 }
