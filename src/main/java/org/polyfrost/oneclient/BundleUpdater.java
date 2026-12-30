@@ -49,7 +49,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -108,10 +107,6 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     private static final int DEPENDENCY_DEPTH = 4;
     static final Duration CHECK_INTERVAL = Duration.ofMinutes(15);
     private static final Duration UNBUDGETED_CHECK = Duration.ofMinutes(2);
-    private static final HttpClient HTTP = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .connectTimeout(Duration.ofSeconds(10))
-        .build();
 
     private Path game;
     private Path dir;
@@ -126,6 +121,8 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     Version loaderVersion;
     Set<String> environment = Set.of("minecraft", "java", "fabricloader");
     private List<Bundle> loaded = List.of();
+    // not offered until their jars are checked, which is too slow for the launch thread
+    private List<UserUpdate> savedUpdates = List.of();
     private final Map<String, Long> sizes = new HashMap<>();
     private Map<String, Info> projects = Map.of();
     private final Set<Path> heldBack = new HashSet<>();
@@ -212,7 +209,8 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         state.fill();
         if (!state.onboarded && !state.files.isEmpty() && !savedKey(statePath, "onboarded")) state.onboarded = true;
         catchUp();
-        state.userUpdates = state.userUpdates.stream().filter(this::stillPresent).toList();
+        savedUpdates = state.userUpdates;
+        state.userUpdates = List.of();
         projects = ProjectInfo.read(dir.resolve("projects.json"));
         return true;
     }
@@ -225,10 +223,14 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
     }
 
+    void restoreUpdates() {
+        state.userUpdates = savedUpdates.stream().filter(this::stillPresent).toList();
+    }
+
     private boolean stillPresent(UserUpdate update) {
         try {
             return update.hash().equals(current(update.path()));
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             return false;
         }
     }
@@ -259,6 +261,8 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             });
         }
 
+        int changesBefore = changes;
+        boolean nothingQueued = state.pending.isEmpty();
         Map<String, String> mods = scanMods();
         if (complete && !state.onboarded) recognizeModpack(mods);
         followHandEdits(mods);
@@ -285,11 +289,12 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             if (complete) pruneArchives();
         }
 
+        boolean sameMods = nothingQueued && state.pending.isEmpty() && changes == changesBefore;
         commit();
 
         if (check) {
             projects = ProjectInfo.refresh(modrinthApi, modrinthProjects(), projects, dir.resolve("projects.json"));
-            checkUserMods(force);
+            checkUserMods(force, sameMods && listMods().equals(mods.keySet()) ? mods : scanMods());
         }
         save();
         noticeRestart();
@@ -1087,7 +1092,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         throws IOException, InterruptedException {
         for (int attempt = 1; ; attempt++) {
             try {
-                HttpResponse<T> response = HTTP.send(request, handler);
+                HttpResponse<T> response = Http.client().send(request, handler);
                 if (response.statusCode() < 500 || attempt == HTTP_ATTEMPTS) return response;
             } catch (IOException e) {
                 if (attempt == HTTP_ATTEMPTS) throw e;
@@ -1163,9 +1168,9 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         return JsonParser.parseString(response.body()).getAsJsonObject();
     }
 
-    private void checkUserMods(boolean force) throws IOException, InterruptedException {
+    private void checkUserMods(boolean force, Map<String, String> mods) throws IOException, InterruptedException {
         List<Jar> jars = new ArrayList<>();
-        scanMods().forEach((path, sha1) -> {
+        mods.forEach((path, sha1) -> {
             if (!state.files.containsKey(path)) jars.add(new Jar(path, sha1));
         });
         Check check = userMods.check(jars, mcVersion, state.declinedUpdates, state.userUpdates,
